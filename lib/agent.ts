@@ -310,6 +310,17 @@ const systemPrompt = async (turn: Turn, on: Set<string>): Promise<string> => {
           `- Stickers can play a sound when tapped — a new thing in WhatsApp, still rolling out, so not every phone plays it yet. Every tool that makes a sticker takes the same three ways of giving it one: \`say\` (words you write, spoken aloud), \`sound_url\` (a direct link to an audio or video file), and \`reply_audio\` (the voice note or audio in the message they are replying to). Use one when they ask for a sticker with sound, with audio, that says or plays something. The sound is short — ${STICKER_SOUND_MAX_SECONDS} seconds at most, and it loops — so \`say\` is a phrase, not a paragraph. A sticker made from a video keeps the video's own sound unless told otherwise. \`sound_sticker\` puts a sound on a sticker already in the library, as a new sticker beside the silent one.${has("stickers_send") ? " The ones marked \"plays a sound\" in the library are sent with it, automatically." : ""} A tool result saying it went out with its sound means it was sent that way, not that anybody heard it — never claim they did, and if someone says theirs is silent, the likeliest reason is that their WhatsApp does not have the feature yet.`,
         ]
       : []),
+    ...(has("stickers_sound") && has("stickers_make") && has("web_search")
+      ? [
+          [
+            "- When someone asks for a sticker with sound of something that exists — a scene, a meme, a character, a catchphrase — find the real thing before inventing anything, in this order:",
+            "  1. Search for the moment itself as a video file: a direct .mp4 or .webm link of that scene. If you find one, `sticker_from_url` with it alone is the whole job — the picture and the sound come from the same clip and belong together.",
+            "  2. Otherwise build it from two finds. A GIF, image or silent clip of the scene for the picture, and separately the sound that goes with it: the line from that scene, the meme's audio, or failing those a familiar sound that fits the joke. Soundboard sites are the place to look, since they serve the .mp3 itself. Pass the picture as `url` and the audio as `sound_url` in one `sticker_from_url` call.",
+            "  3. Only if no real audio turns up, `say` the line yourself — and say that it is your voice, not the original.",
+            "  Both links must be the file itself. A YouTube, TikTok, Instagram, Tenor or Giphy page is not a file and will fail; keep searching for a direct link instead of passing one. When a link fails, try another find before falling back a step. Only the first seconds of a clip are used, so prefer a short clip that is already cut to the moment. Do not describe the plan or ask which they prefer — search, make it, and send it.",
+          ].join("\n"),
+        ]
+      : []),
     ...(has("stickers_name")
       ? [
           "- `name_sticker` renames one. Use it when someone says what a sticker should be called, so it can be asked for by that name later.",

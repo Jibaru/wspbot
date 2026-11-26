@@ -513,8 +513,14 @@ export const createFromUrl = async (
 ): Promise<Sticker> => {
   const { bytes, contentType } = await fetchMedia(url);
   const animated = looksAnimated(bytes, contentType);
-  // A linked mp4 can have a soundtrack; a GIF or a picture has nothing to offer.
-  const kept = await resolveSound(sound, contentType.startsWith("video/") ? bytes : undefined);
+  /**
+   * A linked clip can have a soundtrack; a GIF or a picture has nothing to offer. Decided by
+   * ruling pictures out rather than ruling video in, for the same reason `looksAnimated` reads
+   * the bytes: plenty of CDNs serve an mp4 as `application/octet-stream`, and trusting the
+   * header would make every one of those stickers silent. Asking a file with no audio for its
+   * sound just finds none.
+   */
+  const kept = await resolveSound(sound, contentType.startsWith("image/") ? undefined : bytes);
 
   const webp = await encodeSticker(bytes, animated);
   const forDescription = animated ? await firstFrame(bytes) : webp;

@@ -1,13 +1,18 @@
 import { data, type Transport } from "../http";
 import type {
+  DeleteApiMessagesMsgIdResponse,
   GetApiMessagesMsgIdInfoResponse,
   PostApiDecryptMediaResponse,
+  PostApiMessagesAudioStickerBody,
+  PostApiMessagesAudioStickerResponse,
+  PostApiMessagesMessageResendResponse,
   PostApiMessagesReactBody,
   PostApiMessagesReactResponse,
   PostApiMessagesReadResponse,
   PostApiSendMessageBody,
   PostApiSendMessageResponse,
   PostApiUploadResponse,
+  PutApiMessagesMsgIdResponse,
 } from "../types.gen";
 
 /**
@@ -103,6 +108,50 @@ export class MessagesResource {
     );
   }
 
+  /**
+   * Edit a message you sent.
+   *
+   * WhatsApp allows this only for a short window afterwards and gives no way to ask how long is
+   * left, so a refusal is an ordinary outcome. The edit is a *new* message superseding the old
+   * one, so the response carries a fresh key alongside the original `msgId`.
+   */
+  async edit(msgId: number, text: string) {
+    return data(
+      await this.http.request<PutApiMessagesMsgIdResponse>("PUT", `/api/messages/${msgId}`, {
+        body: { text },
+      }),
+    );
+  }
+
+  /**
+   * Delete a message for everyone. Same short window as editing.
+   *
+   * Note this endpoint puts `message` at the *top level* rather than under `data`, so it returns
+   * the confirmation string rather than unwrapping.
+   */
+  async delete(msgId: number) {
+    const res = await this.http.request<DeleteApiMessagesMsgIdResponse>(
+      "DELETE",
+      `/api/messages/${msgId}`,
+    );
+    return res.message;
+  }
+
+  /**
+   * Retry a message whose status is `failed`.
+   *
+   * Only failed messages, deliberately: a send that timed out is recorded as `in_progress`
+   * because nobody knows whether it arrived, and resending one of those is how a customer gets
+   * the same message twice.
+   */
+  async resend(msgId: number) {
+    const res = await this.http.request<PostApiMessagesMessageResendResponse>(
+      "POST",
+      `/api/messages/${msgId}/resend`,
+    );
+    return res.message;
+  }
+
   /** Mark a received message as read. Takes the WhatsApp key, not a `msgId`. */
   async markRead(key: MessageKey) {
     return data(
@@ -129,6 +178,30 @@ export class MessagesResource {
   /** Remove a reaction. An empty emoji is WhatsApp's convention, not a separate endpoint. */
   async unreact(key: MessageKey) {
     return this.react(key, "");
+  }
+
+  /**
+   * Send a sticker that plays a sound.
+   *
+   * **A wapi extension**, not part of the WasenderAPI interface. It is its own call rather than
+   * a second field on `send()` because `send()` mirrors their body, where two content fields is
+   * an error. Returns what `send()` returns, and the `msgId` behaves like any other.
+   *
+   * The audio must already be **Ogg/Opus** — nothing transcodes it, and WhatsApp reports no
+   * error for a file it cannot play: the sticker simply arrives silent.
+   *
+   * Receiving one needs no new call. It arrives as an ordinary `stickerMessage` carrying a
+   * nested `audioMessage`, so `media.decrypt(message)` returns the sticker, and
+   * `media.decrypt({ audioMessage: message.stickerMessage.audioMessage })` returns its sound.
+   */
+  async sendAudioSticker(input: PostApiMessagesAudioStickerBody) {
+    return data(
+      await this.http.request<PostApiMessagesAudioStickerResponse>(
+        "POST",
+        "/api/messages/audio-sticker",
+        { body: input },
+      ),
+    );
   }
 }
 

@@ -158,6 +158,29 @@ if (!pat) {
      */
     const info = await sandbox.messages.info(sent.msgId);
     check("info reads the message back", Boolean(info), `— status ${String(info?.status)}`);
+
+    /**
+     * A sticker with a sound has its own route, because `send` refuses two content fields.
+     * Both halves of that are worth pinning: the route answers like a send, and the pair is
+     * still a 422 on the ordinary one — if that ever relaxed, there would be two ways to send
+     * the same thing and no telling which the gateway treats as the sticker.
+     *
+     * This proves the contract and nothing about sound. The sandbox plays nothing, and neither
+     * URL here is the right kind of file; whether a phone makes a noise is only ever learned
+     * from a phone.
+     */
+    const noisy = await sandbox.messages.sendAudioSticker({
+      to: session.phone_number,
+      stickerUrl: url,
+      audioUrl: url,
+    });
+    check("audio sticker returns a numeric msgId", typeof noisy.msgId === "number", `— ${noisy.msgId}`);
+    check("audio sticker returns a status", typeof noisy.status === "string", `— ${noisy.status}`);
+
+    const both = await sandbox.messages
+      .send({ to: session.phone_number, stickerUrl: url, audioUrl: url } as never)
+      .then(() => 200, (err) => (err instanceof WapiError ? err.status : -1));
+    check("a sticker and an audio on the ordinary send is still refused", both === 422, `— status ${both}`);
   } finally {
     if (sessionId !== null) {
       await account.sessions

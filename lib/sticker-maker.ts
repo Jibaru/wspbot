@@ -27,7 +27,7 @@ const MAX_STATIC_BYTES = 100 * 1024;
 const MAX_ANIMATED_BYTES = 500 * 1024;
 
 /** Long enough to read as a loop, short enough to stay under the size ceiling. */
-const MAX_SECONDS = 6;
+export const MAX_SECONDS = 6;
 
 const FIT =
   "scale=512:512:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=#00000000";

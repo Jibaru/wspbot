@@ -87,6 +87,12 @@ const migrate = async (): Promise<void> => {
     -- new session, and nothing guarantees the old upload URLs outlive it.
     alter table stickers add column if not exists bytes bytea;
 
+    -- The sound a sticker plays, for the ones that have one: Ogg/Opus, a second blob beside the
+    -- picture. Kept as bytes for the same reason the picture is. Added by alter, not in the
+    -- create above: that statement does nothing to a table that already exists.
+    alter table stickers add column if not exists sound bytea;
+    alter table stickers add column if not exists sound_url text;
+
     /*
      * Stickers used to be scoped per chat, one row per (chat, sha256). They are now shared, so
      * the duplicates collapse to one row each. Guarded on the old constraint so the delete runs

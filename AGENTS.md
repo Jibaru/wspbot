@@ -203,7 +203,40 @@ like a simplification opportunity.
   suffix from its relative imports. That second step is not cosmetic: the SDK is written for
   Node's ESM rules, TypeScript resolves `./http.js` back to `.ts` under `moduleResolution:
   "bundler"`, and **Turbopack does not** — so `tsc --noEmit` passes while `next build` fails.
-  Current copy: `crafter-station/wapi@5f407fd`.
+  Current copy: `crafter-station/wapi@8511ca8`.
+- **A sticker's sound is a second blob, and every step treats it as one.** It arrives as
+  `stickerMessage.audioMessage` (wapi removes WhatsApp's `audioStickerMessage` wrapper), it is
+  decrypted by its own call as `{ audioMessage: … }` — the message node only ever yields the
+  picture — and it is sent through `POST /api/messages/audio-sticker`, because `send-message`
+  refuses two content fields and will keep refusing them.
+- **A 200 from that route is not "it played".** WhatsApp reports no error for a sound it will
+  not play; the sticker simply arrives silent. The reported causes are a message mimetype other
+  than exactly `audio/ogg; codecs=opus` (wapi writes it), a second stream in the Ogg — which is
+  why `toStickerSound` says `-map 0:a:0` and not just `-vn` — and a sound near a megabyte. All
+  three are second-hand, from one tester. The prompt forbids claiming anybody heard it.
+- **Only a 404 falls back to a silent sticker.** That is a gateway older than the route. Any
+  other failure is thrown, because a timeout does not mean undelivered and sending the plain
+  sticker after one is two stickers.
+- **The sticker hash covers the sound.** The same picture with a different sound is a different
+  sticker, and a silent one hashes exactly as before, so no existing row changed identity.
+  Hashing the picture alone would make the first sound ever heard with it the only one kept.
+- **A sound asked for by name fails the sticker; a video's own sound does not.** `say`,
+  `sound_url` and `reply_audio` throw when they cannot be produced, because a sticker that was
+  meant to say something and arrives silent is a wrong answer. "own" finds nothing all the
+  time — every GIF-tray mp4 has no audio stream — and that sticker is simply silent.
+- **The sound fields are absent from the schema when the switch is off**, by a cast in
+  `soundFieldsFor`, not merely ignored. A parameter described as "the sticker's sound" is the
+  tool promising one.
+- **A quoted voice note is `quoted.audio`, not a `Media` kind.** Making audio a kind would put
+  it in front of every consumer of `media` — the attachment path, `stickerSource`, the
+  recorder — for the sake of one use.
+- **wapi's 503 on the audio-sticker route is ambiguous.** It is the answer both for a URL it
+  could not fetch and for its 25-second deadline expiring over two downloads and two uploads,
+  after which the message may have left anyway. Never retry it, and never follow it with the
+  plain sticker.
+- **`stickers_sound` off means the sound is never fetched**, not fetched and ignored — and the
+  library list stops marking which stickers have one, or the bot promises a sound it then sends
+  without.
 - **The SDK's send union forbids a caption on a document; the API allows one.**
   `PostApiSendMessageBody` has `text` and `documentUrl` as independent optional fields, so
   `lib/wapi.ts` widens the type deliberately. Narrowing to match the SDK would drop the caption

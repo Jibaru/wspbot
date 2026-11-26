@@ -43,6 +43,13 @@ export type Quoted = {
   id?: string;
   /** Media in the quoted message — an embedded copy, decryptable like any other. */
   media?: Media;
+  /**
+   * The quoted message's node, when it is a voice note or an audio file. Deliberately not a
+   * `Media` kind: audio is not something a turn looks at or makes a picture from, and adding it
+   * there would put it in front of every consumer of `media`. It has one use — being the sound
+   * of a sticker — and it decrypts as-is, like any other node.
+   */
+  audio?: Record<string, unknown>;
 };
 
 export type Media = {
@@ -58,6 +65,12 @@ export type Media = {
    */
   animated: boolean;
   mimetype?: string;
+  /**
+   * The sound a sticker plays, when it has one: the `audioMessage` nested inside the
+   * `stickerMessage`. It is a second encrypted blob with its own key, so it is decrypted by
+   * its own call, wrapped as `{ audioMessage: sound }` — `node` only ever yields the picture.
+   */
+  sound?: Record<string, unknown>;
 };
 
 type Node = Record<string, unknown> | undefined;
@@ -117,7 +130,8 @@ const mediaOf = (node: Node): Media | undefined => {
       sub["isAnimated"] === true ||
       kind === "video" ||
       (mimetype ?? "").includes("gif");
-    return { kind, node, animated, ...(mimetype ? { mimetype } : {}) };
+    const sound = kind === "sticker" ? asNode(sub["audioMessage"]) : undefined;
+    return { kind, node, animated, ...(mimetype ? { mimetype } : {}), ...(sound ? { sound } : {}) };
   };
 
   return (
@@ -184,14 +198,16 @@ export const parse = (data: Record<string, unknown>): Inbound | null => {
   const quotedNode = unwrapMessage(asNode(context?.["quotedMessage"]));
   const quotedMedia = mediaOf(quotedNode);
   const quotedText = textOf(quotedNode);
+  const quotedAudio = asNode(quotedNode?.["audioMessage"]) ? quotedNode : undefined;
   const stanzaId = context?.["stanzaId"];
   const quotedContent: Quoted | undefined =
-    quotedNode && (quotedText.trim() || quotedMedia)
+    quotedNode && (quotedText.trim() || quotedMedia || quotedAudio)
       ? {
           text: quotedText,
           ...(typeof quoted === "string" ? { sender: quoted } : {}),
           ...(typeof stanzaId === "string" && stanzaId ? { id: stanzaId } : {}),
           ...(quotedMedia ? { media: quotedMedia } : {}),
+          ...(quotedAudio ? { audio: quotedAudio } : {}),
         }
       : undefined;
 

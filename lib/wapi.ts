@@ -136,6 +136,22 @@ export const wapi = {
   },
 
   /**
+   * A sticker that plays a sound. Its own route, not a field on `send`: that body refuses two
+   * content fields, and this is the one message that is genuinely two pieces of media.
+   *
+   * The audio has to be Ogg/Opus already — `toStickerSound` — because nothing downstream
+   * transcodes it and WhatsApp reports no error for a sound it cannot play. **A 200 here means
+   * the message left, not that anybody heard it.**
+   */
+  sendAudioSticker(input: {
+    to: string;
+    stickerUrl: string;
+    audioUrl: string;
+  }): Promise<SendResult> {
+    return client().messages.sendAudioSticker(input);
+  },
+
+  /**
    * Upload bytes and get a permanent URL to pass back to `send`. The link does not expire,
    * which is what makes it usable as a send input afterwards.
    */

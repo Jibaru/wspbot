@@ -4,6 +4,7 @@ import type {
   GetApiWhatsappSessionsWhatsappSessionMessageLogsResponse,
   GetApiWhatsappSessionsWhatsappSessionQrcodeResponse,
   GetApiWhatsappSessionsWhatsappSessionResponse,
+  GetApiWhatsappSessionsWhatsappSessionSessionLogsResponse,
   PostApiWhatsappSessionsBody,
   PostApiWhatsappSessionsResponse,
   PostApiWhatsappSessionsWhatsappSessionConnectResponse,
@@ -54,7 +55,7 @@ class SessionConnection {
 
   /** Reconnect a live session using its stored credentials. */
   async restart(sessionId: number): Promise<string> {
-    // `message` at the top level, not under `data` — one of five success envelopes.
+    // `message` at the top level, not under `data` — one of six success envelopes.
     const body = await this.http.request<PostApiWhatsappSessionsWhatsappSessionRestartResponse>(
       "POST",
       `/api/whatsapp-sessions/${sessionId}/restart`,
@@ -113,6 +114,23 @@ class SessionLogs {
         "GET",
         `/api/whatsapp-sessions/${sessionId}/message-logs`,
         { query: { page: options.page } },
+      ),
+    );
+  }
+
+  /**
+   * One page of a session's *lifecycle* events — status changes, restarts.
+   *
+   * A different question from `messages()` above, and from the audit log: that records HTTP
+   * calls, this records what happened to the connection, which is what you want when a session
+   * misbehaves. Same Laravel paginator. PAT-scoped.
+   */
+  async activity(sessionId: number, options: { page?: number; perPage?: number } = {}) {
+    return data(
+      await this.http.request<GetApiWhatsappSessionsWhatsappSessionSessionLogsResponse>(
+        "GET",
+        `/api/whatsapp-sessions/${sessionId}/session-logs`,
+        { query: { page: options.page, per_page: options.perPage } },
       ),
     );
   }
@@ -189,3 +207,4 @@ export class SessionsResource {
     await this.http.request<void>("DELETE", `/api/whatsapp-sessions/${sessionId}`);
   }
 }
+

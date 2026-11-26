@@ -49,6 +49,7 @@ export default async function StickersPage() {
                   <span className="meta">
                     <code>{s.id}</code> · first seen in {s.chat}
                     {s.hasBytes ? "" : " · no local copy"}
+                    {s.hasSound ? " · plays a sound" : ""}
                     {s.description ? ` · ${s.description}` : ""}
                   </span>
                 </div>

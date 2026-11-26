@@ -11,7 +11,14 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { toVoiceNote, VOICE_NOTE_MIMETYPE } from "../lib/audio.js";
+import {
+  toVoiceNote,
+  toStickerSound,
+  VOICE_NOTE_MIMETYPE,
+  STICKER_SOUND_MIMETYPE,
+  STICKER_SOUND_MAX_SECONDS,
+  STICKER_SOUND_MAX_BYTES,
+} from "../lib/audio.js";
 
 const dir = mkdtempSync(join(tmpdir(), "voice-check-"));
 
@@ -39,6 +46,19 @@ const probe = (file: string) => {
     channels: get("channels"),
   };
 };
+
+const streams = (file: string) =>
+  execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=index", "-of", "csv=p=0", file])
+    .toString()
+    .split(/\r?\n/)
+    .filter((line) => line.trim() !== "").length;
+
+const duration = (file: string) =>
+  Number(
+    execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file])
+      .toString()
+      .trim(),
+  );
 
 const verify = (label: string, bytes: Buffer) => {
   const file = join(dir, `${label.replace(/\W+/g, "-")}.ogg`);
@@ -70,6 +90,50 @@ const main = async () => {
   const mp3 = join(dir, "tone.mp3");
   execFileSync("ffmpeg", ["-y", "-hide_banner", "-loglevel", "error", "-i", wav, mp3]);
   verify("mp3-sourced", await toVoiceNote(readFileSync(mp3)));
+
+  /**
+   * A sticker's sound is the same container with different surroundings, and each of these is
+   * a way it arrives silent rather than a way it fails: the codec missing from the mimetype, a
+   * second stream in the Ogg, a clip longer than the app itself would let anyone make.
+   */
+  console.log("\nsticker sound:");
+  check("uploaded as audio/ogg", STICKER_SOUND_MIMETYPE, "audio/ogg");
+
+  // A video with sound: the picture must not follow the audio into the Ogg.
+  const clip = join(dir, "clip.mp4");
+  execFileSync("ffmpeg", [
+    "-y", "-hide_banner", "-loglevel", "error",
+    "-f", "lavfi", "-i", "testsrc=size=320x240:rate=15:duration=30",
+    "-f", "lavfi", "-i", "sine=frequency=660:duration=30",
+    "-shortest", clip,
+  ]);
+  const sound = await toStickerSound(readFileSync(clip));
+  verify("sticker-sound", sound);
+  const soundFile = join(dir, "sticker-sound.ogg");
+  check("one stream only, no picture", streams(soundFile), 1);
+  check(
+    `cut to ${STICKER_SOUND_MAX_SECONDS}s from a 30s source`,
+    Math.round(duration(soundFile)) <= STICKER_SOUND_MAX_SECONDS,
+    true,
+  );
+  check("under the size a sticker can carry", sound.length <= STICKER_SOUND_MAX_BYTES, true);
+
+  // Made from a video, the sound stops where the picture does.
+  const short = join(dir, "short.ogg");
+  writeFileSync(short, await toStickerSound(readFileSync(clip), 6));
+  check("cut to the sticker's own length when asked", Math.round(duration(short)) <= 6, true);
+
+  // No audio stream at all has to be a refusal, not an empty file sent as a sound.
+  const mute = join(dir, "mute.mp4");
+  execFileSync("ffmpeg", [
+    "-y", "-hide_banner", "-loglevel", "error",
+    "-f", "lavfi", "-i", "testsrc=size=320x240:rate=15:duration=1", mute,
+  ]);
+  check(
+    "a silent video is refused",
+    await toStickerSound(readFileSync(mute)).then(() => "accepted", () => "refused"),
+    "refused",
+  );
 
   if (process.env["OPENAI_API_KEY"]) {
     console.log("\nreal TTS clip:");

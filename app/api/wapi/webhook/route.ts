@@ -140,7 +140,7 @@ async function handle({ event, data }: WebhookBody): Promise<void> {
   const recording = willRecord ? recorder.record(message) : Promise.resolve();
 
   try {
-    await handleReply(message, identity, willReply, willCapture);
+    await handleReply(message, identity, willReply, willCapture, enabled.has("stickers_sound"));
   } finally {
     await recording;
   }
@@ -152,9 +152,16 @@ async function handleReply(
   identity: string[],
   willReply: boolean,
   willCapture: boolean,
+  keepSound: boolean,
 ): Promise<void> {
   if (willCapture) {
-    await stickers.capture(message.chat, message.senderName, message.media!.node);
+    /**
+     * A sticker's sound is a second encrypted blob, fetched by a second call. With the switch
+     * off it is not fetched at all and the sticker is kept silent — which is also exactly what
+     * happened before WhatsApp had these.
+     */
+    const sound = keepSound ? message.media!.sound : undefined;
+    await stickers.capture(message.chat, message.senderName, message.media!.node, sound);
   }
   if (!willReply) return;
 

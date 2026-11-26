@@ -153,6 +153,14 @@ export const FEATURES: Feature[] = [
     tools: ["draw_sticker"],
   },
   {
+    key: "stickers_sound",
+    title: "Stickers with sound",
+    detail:
+      "WhatsApp's audio stickers. Any sticker it makes can be given a sound — a phrase spoken aloud, a linked audio, the voice note being replied to, or a video's own soundtrack — and one that arrives with a sound is kept and sent with it. Off, every sticker is handled silent. Still rolling out in WhatsApp, so not every phone plays them.",
+    claim: "make, keep and send stickers that play a sound",
+    tools: ["sound_sticker"],
+  },
+  {
     key: "stickers_name",
     title: "Names stickers",
     detail:

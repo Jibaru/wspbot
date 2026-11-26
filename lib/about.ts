@@ -42,6 +42,11 @@ export const about = (on: Set<string>): string => {
           "- Stickers are built by ffmpeg into 512x512 WebP, animated WebP when the source moves. WhatsApp sends a 'GIF' as an mp4, so that is handled specially.",
         ]
       : []),
+    ...(has("stickers_sound")
+      ? [
+          "- A sticker's sound is a second file beside the picture — Ogg/Opus, like a voice note — kept in Postgres with it and sent through wapi's own route for audio stickers. WhatsApp is still rolling the feature out, and gives no sign when a phone does not play one.",
+        ]
+      : []),
     "- Everything you remember lives in Postgres: notes, per-chat conversation history, and the sticker library including the stickers' own bytes, so they survive the phone number changing.",
     "",
     "How wapi works, if anyone asks about the WhatsApp side:",

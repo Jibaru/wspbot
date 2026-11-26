@@ -7,7 +7,13 @@ import { config } from "./config";
 import { query } from "./db";
 import { wapi } from "./wapi";
 // Aliased: `toSticker` here already means "database row -> Sticker".
-import { toSticker as encodeSticker, firstFrame, StickerError } from "./sticker-maker";
+import {
+  toSticker as encodeSticker,
+  firstFrame,
+  StickerError,
+  MAX_SECONDS as STICKER_SECONDS,
+} from "./sticker-maker";
+import { toStickerSound, STICKER_SOUND_MIMETYPE, STICKER_SOUND_FILENAME } from "./audio";
 import type { Media } from "./mentions";
 import { fetchMedia, looksAnimated } from "./fetch-media";
 import { fetchDecrypted } from "./inbound-media";
@@ -29,6 +35,11 @@ import * as usage from "./usage";
  * The bytes are kept in the database as well as on wapi. That is what makes the library survive
  * a change of number: a new number means a new session, and nothing promises the old upload
  * URLs outlive it — but a sticker whose bytes are held here can simply be uploaded again.
+ *
+ * Some stickers play a sound. That is a second blob beside the picture — Ogg/Opus, encrypted
+ * and decrypted on its own — and it is kept the same way and for the same reason. The sound is
+ * part of what the sticker *is*: the same picture with a different sound is a different
+ * sticker, and the same picture with none is a third, so the identity hashes both.
  */
 
 export type Sticker = {
@@ -42,6 +53,8 @@ export type Sticker = {
   addedBy: string | null;
   /** Whether the bytes are held locally, and so re-uploadable if the URL dies. */
   hasBytes: boolean;
+  /** Whether it plays a sound. Sending it that way is a different wapi route. */
+  hasSound: boolean;
 };
 
 type Row = {
@@ -53,6 +66,7 @@ type Row = {
   description: string | null;
   added_by: string | null;
   has_bytes?: boolean;
+  has_sound?: boolean;
 };
 
 const toSticker = (row: Row): Sticker => ({
@@ -63,17 +77,25 @@ const toSticker = (row: Row): Sticker => ({
   description: row.description,
   addedBy: row.added_by,
   hasBytes: row.has_bytes ?? false,
+  hasSound: row.has_sound ?? false,
 });
 
 /** Never select `bytes` unless it is actually needed — the rows are hundreds of KB each. */
 const COLUMNS =
-  "id, chat, sha256, url, label, description, added_by, (bytes is not null) as has_bytes";
+  "id, chat, sha256, url, label, description, added_by, (bytes is not null) as has_bytes, (sound is not null) as has_sound";
 
 /** Enough for the model to choose from without crowding the prompt. */
 const LIST_LIMIT = 60;
 
 /** Refuse anything implausible for a sticker before spending an upload and a vision call. */
 const MAX_BYTES = 2 * 1024 * 1024;
+
+/**
+ * A received sound larger than this is not kept. Nobody publishes the limit; the one person
+ * who measured it saw the sound stop playing a little under a megabyte, so a bigger one could
+ * only ever be stored, never heard.
+ */
+const MAX_SOUND_BYTES = 1024 * 1024;
 
 const parseId = (id: string): number | null => {
   const digits = /^s?(\d+)$/.exec(id.trim());
@@ -173,12 +195,21 @@ export const rename = async (id: string, label: string): Promise<Sticker | null>
   return rows[0] ? toSticker(rows[0]) : null;
 };
 
-/** Rendered into the system prompt so the model can pick one without a lookup round-trip. */
-export const render = (stickers: Sticker[]): string =>
+/**
+ * Rendered into the system prompt so the model can pick one without a lookup round-trip.
+ *
+ * `withSound` marks the ones that play a sound, and is passed only when the feature is on: with
+ * it off they are sent silent, and a list that still said otherwise would have the bot promise
+ * a sound nobody hears.
+ */
+export const render = (stickers: Sticker[], withSound = false): string =>
   stickers.length === 0
     ? "(no stickers saved yet)"
     : stickers
-        .map((s) => `- [${s.id}] ${s.label}${s.description ? ` — ${s.description}` : ""}`)
+        .map(
+          (s) =>
+            `- [${s.id}] ${s.label}${withSound && s.hasSound ? " (plays a sound)" : ""}${s.description ? ` — ${s.description}` : ""}`,
+        )
         .join("\n");
 
 /**
@@ -216,6 +247,46 @@ export const liveUrl = async (sticker: Sticker): Promise<string> => {
   console.log(`[stickers] re-uploaded ${sticker.id} after its URL went dead`);
   return url;
 };
+
+/**
+ * The same promise as `liveUrl`, for the sound. The stored link is tried first and the bytes
+ * are uploaded again when it has died; a sticker with no sound is the caller's mistake.
+ */
+export const liveSoundUrl = async (sticker: Sticker): Promise<string> => {
+  const numeric = parseId(sticker.id)!;
+  const rows = await query<{ sound_url: string | null }>(
+    "select sound_url from stickers where id = $1",
+    [numeric],
+  );
+  const stored = rows[0]?.sound_url;
+
+  if (stored) {
+    const reachable = await fetch(stored, { method: "HEAD" })
+      .then((r) => r.ok)
+      .catch(() => false);
+    if (reachable) return stored;
+  }
+
+  // Selected only now: the common case above never pulls the bytes across the wire.
+  const held = await query<{ sound: Buffer | null }>(
+    "select sound from stickers where id = $1",
+    [numeric],
+  );
+  const sound = held[0]?.sound;
+  if (!sound) throw new StickerError(`"${sticker.label}" has no sound`);
+
+  const url = await uploadSound(Buffer.from(sound));
+  await query("update stickers set sound_url = $2 where id = $1", [numeric, url]);
+  console.log(`[stickers] re-uploaded the sound of ${sticker.id} after its URL went dead`);
+  return url;
+};
+
+const uploadSound = (sound: Buffer): Promise<string> =>
+  wapi.upload({
+    base64: sound.toString("base64"),
+    mimetype: STICKER_SOUND_MIMETYPE,
+    fileName: STICKER_SOUND_FILENAME,
+  });
 
 /**
  * Older rows predate local storage. Filling them in opportunistically means the library becomes
@@ -298,8 +369,12 @@ const store = async (
   describeFrom: Buffer,
   presetLabel?: string,
   presetDescription?: string,
+  sound?: Buffer,
 ): Promise<Sticker> => {
-  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  // A silent sticker hashes exactly as it always has, so no existing row changes identity.
+  const hash = createHash("sha256").update(bytes);
+  if (sound) hash.update(sound);
+  const sha256 = hash.digest("hex");
 
   const already = await query<Row>(`select ${COLUMNS} from stickers where sha256 = $1`, [sha256]);
   if (already[0]) {
@@ -317,17 +392,18 @@ const store = async (
     mimetype: "image/webp",
     fileName: "sticker.webp",
   });
+  const soundUrl = sound ? await uploadSound(sound) : null;
 
   const { label, description } = presetLabel
     ? { label: presetLabel, description: presetDescription ?? null }
     : await describe(describeFrom);
 
   const inserted = await query<Row>(
-    `insert into stickers (chat, sha256, url, label, description, added_by, bytes)
-     values ($1, $2, $3, $4, $5, $6, $7)
+    `insert into stickers (chat, sha256, url, label, description, added_by, bytes, sound, sound_url)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      on conflict (sha256) do nothing
      returning ${COLUMNS}`,
-    [chat, sha256, url, label, description, senderName, bytes],
+    [chat, sha256, url, label, description, senderName, bytes, sound ?? null, soundUrl],
   );
 
   if (inserted[0]) {
@@ -342,6 +418,62 @@ const store = async (
 };
 
 /**
+ * What a new sticker should sound like.
+ *
+ *   a Buffer    this sound, already encoded by `toStickerSound`
+ *   "own"       whatever the source itself carries — a video's soundtrack, cut to the length
+ *               of the sticker made from it
+ *   undefined   nothing
+ *
+ * "own" is allowed to find nothing. Plenty of videos have no audio stream — everything from
+ * the GIF tray is an mp4 without one — and that is not a failure of the sticker, so it comes
+ * out silent and `hasSound` on the result tells the caller which one it got. A sound somebody
+ * asked for by name is different: failing to produce *that* is raised before this is reached.
+ */
+export type SoundChoice = Buffer | "own" | undefined;
+
+const resolveSound = async (
+  choice: SoundChoice,
+  video: Buffer | undefined,
+): Promise<Buffer | undefined> => {
+  if (choice !== "own") return choice;
+  if (!video) return undefined;
+  return toStickerSound(video, STICKER_SECONDS).catch(() => undefined);
+};
+
+/**
+ * A sticker already in the library, with a sound put on it.
+ *
+ * A new sticker rather than a change to the old one: the identity is the picture and the sound
+ * together, and the silent original is still a sticker somebody may want to send. It keeps the
+ * original's description — it is the same picture — so nothing is asked of a vision model.
+ */
+export const withSound = async (
+  chat: string,
+  senderName: string,
+  id: string,
+  sound: Buffer,
+  label?: string,
+): Promise<Sticker | null> => {
+  const base = await byId(id);
+  if (!base) return null;
+
+  const numeric = String(parseId(base.id));
+  const held = (await bytesFor([numeric])).get(numeric);
+  const bytes = held ?? (await fetchMedia(await liveUrl(base))).bytes;
+
+  return store(
+    chat,
+    senderName,
+    bytes,
+    bytes,
+    label ?? base.label,
+    base.description ?? undefined,
+    sound,
+  );
+};
+
+/**
  * Build a sticker out of an image, GIF or video someone attached, then store it.
  *
  * Unlike `capture` this one throws: it runs from a tool call, and the person asked for it, so a
@@ -352,15 +484,18 @@ export const createFrom = async (
   senderName: string,
   media: Media,
   label?: string,
+  sound?: SoundChoice,
 ): Promise<Sticker> => {
   const source = await fetchDecrypted(media.node);
   if (source.length === 0) throw new StickerError("the attachment came back empty");
+
+  const kept = await resolveSound(sound, media.kind === "video" ? source : undefined);
 
   const webp = await encodeSticker(source, media.animated);
   // Vision models cannot read animated WebP, so describe a single rendered frame instead.
   const forDescription = media.animated ? await firstFrame(source) : webp;
 
-  return store(chat, senderName, webp, forDescription, label);
+  return store(chat, senderName, webp, forDescription, label, undefined, kept);
 };
 
 /**
@@ -374,14 +509,17 @@ export const createFromUrl = async (
   senderName: string,
   url: string,
   label?: string,
+  sound?: SoundChoice,
 ): Promise<Sticker> => {
   const { bytes, contentType } = await fetchMedia(url);
   const animated = looksAnimated(bytes, contentType);
+  // A linked mp4 can have a soundtrack; a GIF or a picture has nothing to offer.
+  const kept = await resolveSound(sound, contentType.startsWith("video/") ? bytes : undefined);
 
   const webp = await encodeSticker(bytes, animated);
   const forDescription = animated ? await firstFrame(bytes) : webp;
 
-  return store(chat, senderName, webp, forDescription, label);
+  return store(chat, senderName, webp, forDescription, label, undefined, kept);
 };
 
 /**
@@ -409,6 +547,7 @@ export const createFromPrompt = async (
   senderName: string,
   prompt: string,
   label?: string,
+  sound?: Buffer,
 ): Promise<Sticker> => {
   const result = await generateImage({
     model: openai.image(config.imageModel()),
@@ -439,7 +578,15 @@ export const createFromPrompt = async (
    * No vision call: what it depicts is exactly what was asked for, so the prompt itself is the
    * description, and a better one than a model looking at the result would write.
    */
-  return store(chat, senderName, webp, webp, label ?? prompt.trim().slice(0, 40), prompt.trim());
+  return store(
+    chat,
+    senderName,
+    webp,
+    webp,
+    label ?? prompt.trim().slice(0, 40),
+    prompt.trim(),
+    sound,
+  );
 };
 
 /**
@@ -450,6 +597,7 @@ export const capture = async (
   chat: string,
   senderName: string,
   stickerNode: Record<string, unknown>,
+  soundNode?: Record<string, unknown>,
 ): Promise<Sticker | null> => {
   try {
     const bytes = await fetchDecrypted(stickerNode);
@@ -457,9 +605,35 @@ export const capture = async (
       console.warn(`[stickers] skipping, ${bytes.length} bytes`);
       return null;
     }
-    return await store(chat, senderName, bytes, bytes);
+    const sound = soundNode ? await captureSound(soundNode) : undefined;
+    return await store(chat, senderName, bytes, bytes, undefined, undefined, sound);
   } catch (err) {
     console.error("[stickers] capture failed:", err instanceof Error ? err.message : err);
     return null;
+  }
+};
+
+/**
+ * The sound of a sticker that just arrived, as it was sent — it is already what WhatsApp plays,
+ * so re-encoding could only lose something.
+ *
+ * Its own decryption: the sound is a second blob with its own key, and `decrypt-media` reads it
+ * as an ordinary audio message once the nested node is lifted out. A sound that cannot be
+ * fetched costs the sound, not the sticker, which is kept silent instead.
+ */
+const captureSound = async (soundNode: Record<string, unknown>): Promise<Buffer | undefined> => {
+  try {
+    const sound = await fetchDecrypted({ audioMessage: soundNode });
+    if (sound.length === 0 || sound.length > MAX_SOUND_BYTES) {
+      console.warn(`[stickers] keeping it silent, the sound is ${sound.length} bytes`);
+      return undefined;
+    }
+    return sound;
+  } catch (err) {
+    console.warn(
+      "[stickers] keeping it silent, could not fetch the sound:",
+      err instanceof Error ? err.message : err,
+    );
+    return undefined;
   }
 };

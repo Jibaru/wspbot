@@ -35,7 +35,7 @@ bot   → Done.
 |  |  |
 | --- | --- |
 | **What it is** | One Next.js container: a webhook that answers WhatsApp, and a dashboard that decides what it may do |
-| **Abilities** | 26 switchable features over 50 model tools, plus 3 that are always on |
+| **Abilities** | 27 switchable features over 51 model tools, plus 3 that are always on |
 | **Storage** | Postgres, 27 tables — memory, history, stickers, schedules, supporters, roadmap, spend |
 | **Runs on** | A Dokploy VPS behind Traefik, alongside the WhatsApp gateway it talks to |
 | **Guarded by** | 20 check scripts that exercise the real thing rather than asserting about it |
@@ -346,6 +346,9 @@ Beyond text, the bot decides for itself when one of these fits — you just ask 
 | "send the laughing cat sticker" | sends one of the stickers the chat has already used |
 | *(photo or GIF attached)* "@bot" | turns it into a sticker, animation intact, and keeps it |
 | *(replying to a photo)* "@bot what is this?" | reads the replied-to message, and looks at its picture |
+| *(video attached)* "@bot sticker, with the sound" | makes it and keeps the video's audio, so it plays when tapped |
+| "a sticker of a capybara that says buenos días" | draws it and gives it a spoken sound |
+| *(replying to a voice note)* "@bot put this on the laughing cat" | makes a copy of that sticker that plays the voice note |
 | *(replying to a photo)* "@bot make this a sticker" | uses the photo from the message you replied to |
 | *(anything)* | reacts 👍 instead of replying, when acknowledgement is all that is wanted |
 | "connect my Notion" | replies with an authorisation link for this chat |
@@ -410,6 +413,22 @@ that work and only adds a row.
 
 **Making them.** Send an image, a GIF or a short video, tag the bot, and it turns it into a
 sticker — sends it back and keeps it in the library. Animated sources stay animated.
+
+**With sound.** WhatsApp began rolling out stickers that play a sound when tapped in November
+2026, and the bot makes them the way it makes any other sticker. Every tool that produces one
+takes the same three ways of giving it a sound: `say`, a short phrase spoken by the same voice
+as a voice note; `sound_url`, a link to an audio or video file; and `reply_audio`, the voice
+note in the message being replied to. A sticker made from a video keeps the video's own audio
+unless told to drop it, cut to the sticker's six seconds; any other sound stops at ten.
+`sound_sticker` puts a sound on a sticker already in the library, as a new sticker beside the
+silent one. One that arrives with a sound is kept with it and sent with it. On the wire it is an ordinary
+sticker with a second encrypted blob beside it — Ogg/Opus, decrypted by its own call — so the
+library stores both, and the content hash covers both: the same picture with a different sound
+is a different sticker. Sending goes through wapi's `POST /api/messages/audio-sticker`, since
+the ordinary send refuses two pieces of media in one message. Two things are worth knowing:
+WhatsApp reports nothing when a phone will not play the sound, so "sent" is all the bot ever
+claims; and a wapi that predates that route answers 404, in which case the sticker goes out
+silent and the bot says so.
 
 The awkward part is that **WhatsApp does not send GIFs as GIFs**. Picking one from the GIF tray
 produces a `videoMessage` with `gifPlayback: true` — an mp4. A real `.gif` shared as a file

@@ -31,6 +31,29 @@ export type ThrottleFailure = {
   retry_after: number;
 };
 
+/** Delete a sent message for everyone, within WhatsApp's window. */
+export type DeleteApiMessagesMsgIdResponse = {
+  message: string;
+  success: true;
+};
+
+/** Request body for `PUT /api/messages/{msgId}`. */
+export type PutApiMessagesMsgIdBody = {
+  text: string;
+};
+
+/** Edit a sent message, within the short window WhatsApp allows. */
+export type PutApiMessagesMsgIdResponse = {
+  success: true;
+  data: {
+    id: string;
+    key: Record<string, unknown>;
+    message?: Record<string, unknown>;
+    msgId: number;
+    remoteJid: string;
+  };
+};
+
 /** Fetch one session, including its API key and webhook secret. */
 export type GetApiWhatsappSessionsWhatsappSessionResponse = {
   success: true;
@@ -133,6 +156,22 @@ export type GetApiContactsResponse = {
   };
 };
 
+/** Request body for `PUT /api/contacts`. */
+export type PutApiContactsBody = {
+  jid: string;
+  fullName?: string;
+  saveOnPrimaryAddressbook?: boolean;
+};
+
+/** Save a contact's name in this session's address book, not on the phone. */
+export type PutApiContactsResponse = {
+  success: true;
+  data: {
+    fullName: string | null;
+    jid: string;
+  };
+};
+
 /** Fetch one contact. */
 export type GetApiContactsContactPhoneNumberResponse = {
   success: true;
@@ -146,6 +185,23 @@ export type GetApiContactsContactPhoneNumberResponse = {
     status: string | null;
     phoneNumber?: string | null;
     lid?: string | null;
+  };
+};
+
+/** A contact's profile picture URL, or null. */
+export type GetApiContactsContactPhoneNumberPictureResponse = {
+  success: true;
+  data: {
+    imgUrl: string | null;
+  };
+};
+
+/** A contact's WhatsApp @username, if they have set one. */
+export type GetApiFetchUsernameContactIdentifierResponse = {
+  success: true;
+  data: {
+    jid: string;
+    username: string | null;
   };
 };
 
@@ -235,6 +291,12 @@ export type PostApiGroupsResponse = {
   };
 };
 
+/** A group's invite link. Returns inviteLink beside success, not under data. */
+export type GetApiGroupsGroupJidInviteLinkResponse = {
+  inviteLink: string;
+  success: true;
+};
+
 /** Group subject, description, owner and participants. */
 export type GetApiGroupsGroupJidMetadataResponse = {
   success: true;
@@ -269,7 +331,38 @@ export type GetApiGroupsGroupJidParticipantsResponse = {
   }[];
 };
 
-/** getApiLidFromPnPn. */
+/** A group's picture URL, or null. */
+export type GetApiGroupsGroupJidPictureResponse = {
+  success: true;
+  data: {
+    imgUrl: string | null;
+  };
+};
+
+/** Inspect a group behind an invite code before joining it. */
+export type GetApiGroupsInviteInviteCodeResponse = {
+  success: true;
+  data: {
+    creation?: number | null;
+    desc?: string | null;
+    id: string;
+    imgUrl?: string | null;
+    jid?: string;
+    name?: string;
+    owner?: string | null;
+    participants: {
+      admin?: string | null;
+      id: string;
+      isAdmin?: boolean;
+      isSuperAdmin?: boolean;
+      jid?: string;
+    }[];
+    size?: number;
+    subject: string;
+  };
+};
+
+/** Resolve a phone number to its LID. */
 export type GetApiLidFromPnPnResponse = {
   success: true;
   data: {
@@ -300,7 +393,7 @@ export type GetApiOnWhatsappContactIdentifierResponse = {
   };
 };
 
-/** getApiPnFromLidLid. */
+/** Resolve a LID back to a phone number, where known — a miss is legitimate. */
 export type GetApiPnFromLidLidResponse = {
   success: true;
   data: {
@@ -421,6 +514,53 @@ export type GetApiWhatsappSessionsWhatsappSessionQrcodeResponse = {
   };
 };
 
+/** Query parameters for `GET /api/whatsapp-sessions/{whatsappSession}/session-logs`. */
+export type GetApiWhatsappSessionsWhatsappSessionSessionLogsQuery = {
+  page?: number;
+  per_page?: number;
+};
+
+/** Connection events for a session: pairing, drops and reconnects. */
+export type GetApiWhatsappSessionsWhatsappSessionSessionLogsResponse = {
+  success: true;
+  data: {
+    current_page: number;
+    data: {
+      event_type: string;
+      id: number;
+      occurred_at: string;
+      status: string | null;
+      whatsapp_session_id: number;
+    }[];
+    first_page_url: string;
+    from: number | null;
+    last_page: number;
+    last_page_url: string;
+    next_page_url: string | null;
+    path: string;
+    per_page: number;
+    prev_page_url: string | null;
+    to: number | null;
+    total: number;
+  };
+};
+
+/** Block a contact. */
+export type PostApiContactsContactPhoneNumberBlockResponse = {
+  success: true;
+  data: {
+    message: string;
+  };
+};
+
+/** Unblock a contact. */
+export type PostApiContactsContactPhoneNumberUnblockResponse = {
+  success: true;
+  data: {
+    message: string;
+  };
+};
+
 /** Request body for `POST /api/decrypt-media`. */
 export type PostApiDecryptMediaBody = {
   data: Record<string, unknown>;
@@ -430,6 +570,12 @@ export type PostApiDecryptMediaBody = {
 export type PostApiDecryptMediaResponse = {
   success: true;
   publicUrl: string;
+};
+
+/** Leave a group. */
+export type PostApiGroupsGroupIdLeaveResponse = {
+  success: true;
+  data: Record<string, unknown>;
 };
 
 /** Request body for `POST /api/groups/{groupJid}/participants/add`. */
@@ -460,6 +606,25 @@ export type PostApiGroupsGroupJidParticipantsRemoveResponse = {
     jid: string;
     message: string;
   }[];
+};
+
+/** Request body for `POST /api/groups/invite/accept`. */
+export type PostApiGroupsInviteAcceptBody = {
+  code: string;
+};
+
+/** Join a group using an invite code. */
+export type PostApiGroupsInviteAcceptResponse = {
+  success: true;
+  data: {
+    id: string;
+  };
+};
+
+/** Retry a message whose status is failed. Requires log_messages. */
+export type PostApiMessagesMessageResendResponse = {
+  message: string;
+  success: true;
 };
 
 /** Request body for `POST /api/messages/read`. */
@@ -500,6 +665,22 @@ export type PostApiSendMessageResponse = {
     msgId: number;
     jid: string;
     status: string;
+  };
+};
+
+/** Request body for `POST /api/send-presence-update`. */
+export type PostApiSendPresenceUpdateBody = {
+  jid: string;
+  type: string;
+  delayMs?: number;
+};
+
+/** Send a typing or recording indicator. Fire-and-forget. */
+export type PostApiSendPresenceUpdateResponse = {
+  success: true;
+  data: {
+    jid: string;
+    type: string;
   };
 };
 
@@ -552,6 +733,40 @@ export type PostApiWhatsappSessionsWhatsappSessionRestartResponse = {
   message: string;
 };
 
+/** Request body for `PUT /api/groups/{groupId}/participants/update`. */
+export type PutApiGroupsGroupIdParticipantsUpdateBody = {
+  action: string;
+  participants: unknown[];
+};
+
+/** Promote or demote participants. Returns no per-participant status. */
+export type PutApiGroupsGroupIdParticipantsUpdateResponse = {
+  success: true;
+  data: {
+    participants: string[];
+  };
+};
+
+/** Request body for `PUT /api/groups/{groupJid}/settings`. */
+export type PutApiGroupsGroupJidSettingsBody = {
+  subject?: string;
+  description?: string;
+  announce?: boolean;
+  restrict?: boolean;
+  joinApproval?: boolean;
+  memberAdd?: boolean;
+  profilePicUrl?: string;
+};
+
+/** Change a group's subject, description or restrictions. */
+export type PutApiGroupsGroupJidSettingsResponse = {
+  success: true;
+  data: {
+    description?: string | null;
+    subject?: string;
+  };
+};
+
 /** Request body for `POST /api/messages/react`. */
 export type PostApiMessagesReactBody = {
   key: {
@@ -569,6 +784,23 @@ export type PostApiMessagesReactResponse = {
   data: {
     id: string | null;
     emoji: string;
+  };
+};
+
+/** Request body for `POST /api/messages/audio-sticker`. */
+export type PostApiMessagesAudioStickerBody = {
+  to: string;
+  stickerUrl: string;
+  audioUrl: string;
+};
+
+/** Send a sticker that plays a sound. The audio must be Ogg/Opus. */
+export type PostApiMessagesAudioStickerResponse = {
+  success: true;
+  data: {
+    msgId: number;
+    jid: string;
+    status: string;
   };
 };
 
@@ -622,6 +854,149 @@ export type PostApiSandboxScanResponse = {
   };
 };
 
+/** Request body for `POST /api/tokens`. */
+export type PostApiTokensBody = {
+  name: string;
+};
+
+/** Mint a Personal Access Token. Shown once and never again. */
+export type PostApiTokensResponse = {
+  success: true;
+  data: {
+    created_at: string;
+    id: number;
+    name: string;
+    token: string;
+  };
+};
+
+/** List this account's Personal Access Tokens, without their values. */
+export type GetApiTokensResponse = {
+  success: true;
+  data: {
+    created_at: string;
+    id: number;
+    last_used_at: string | null;
+    name: string;
+    revoked_at: string | null;
+  }[];
+};
+
+/** Revoke a Personal Access Token. */
+export type DeleteApiTokensTokenResponse = {
+  message: string;
+  success: true;
+};
+
+/** Query parameters for `GET /api/audit-logs`. */
+export type GetApiAuditLogsQuery = {
+  page?: number;
+  per_page?: number;
+  session_id?: number;
+};
+
+/** Paginated record of every authenticated API call on this account. */
+export type GetApiAuditLogsResponse = {
+  success: true;
+  data: {
+    current_page: number;
+    data: {
+      country: string | null;
+      created_at: string;
+      credential_kind: string | null;
+      duration_ms: number | null;
+      id: number;
+      ip: string | null;
+      method: string;
+      path: string;
+      route: string | null;
+      status: number;
+      whatsapp_session_id: number | null;
+    }[];
+    first_page_url: string;
+    from: number | null;
+    last_page: number;
+    last_page_url: string;
+    next_page_url: string | null;
+    path: string;
+    per_page: number;
+    prev_page_url: string | null;
+    to: number | null;
+    total: number;
+  };
+};
+
+/** One audit record in full, including the request body where stored. */
+export type GetApiAuditLogsAuditLogResponse = {
+  success: true;
+  data: {
+    country: string | null;
+    created_at: string;
+    credential_kind: string | null;
+    duration_ms: number | null;
+    id: number;
+    ip: string | null;
+    method: string;
+    path: string;
+    route: string | null;
+    status: number;
+    whatsapp_session_id: number | null;
+    request_body: string | null;
+    response_body: string | null;
+  };
+};
+
+/** Query parameters for `GET /api/dispatches`. */
+export type GetApiDispatchesQuery = {
+  page?: number;
+  per_page?: number;
+};
+
+/** Webhook delivery attempts, with status and attempt count. */
+export type GetApiDispatchesResponse = {
+  success: true;
+  data: {
+    current_page: number;
+    data: {
+      attempts: number;
+      event: string;
+      first_attempt_at: string;
+      id: number;
+      job_id: string;
+      last_attempt_at: string;
+      last_error: string | null;
+      status: string;
+      status_code: number | null;
+      url: string | null;
+    }[];
+    first_page_url: string;
+    from: number | null;
+    last_page: number;
+    last_page_url: string;
+    next_page_url: string | null;
+    path: string;
+    per_page: number;
+    prev_page_url: string | null;
+    to: number | null;
+    total: number;
+  };
+};
+
+/** The conversation on a sandbox session, in both directions. */
+export type GetApiSandboxThreadResponse = {
+  success: true;
+  data: {
+    at: string;
+    file_name: string | null;
+    from_me: boolean;
+    id: string;
+    jid: string;
+    kind: string;
+    media_url: string | null;
+    text: string | null;
+  }[];
+};
+
 /**
  * Every operation, its verb, its path template and the status it answers with.
  *
@@ -629,37 +1004,62 @@ export type PostApiSandboxScanResponse = {
  * in one place, and so a removed endpoint shows up as a type error rather than a 404.
  */
 export type Operations = {
+  deleteApiMessagesMsgId: { method: "DELETE"; path: "/api/messages/{msgId}"; status: 200 };
+  deleteApiTokensToken: { method: "DELETE"; path: "/api/tokens/{token}"; status: 200 };
   deleteApiWhatsappSessionsWhatsappSession: { method: "DELETE"; path: "/api/whatsapp-sessions/{whatsappSession}"; status: 204 };
+  getApiAuditLogs: { method: "GET"; path: "/api/audit-logs"; status: 200 };
+  getApiAuditLogsAuditLog: { method: "GET"; path: "/api/audit-logs/{auditLog}"; status: 200 };
   getApiContacts: { method: "GET"; path: "/api/contacts"; status: 200 };
   getApiContactsContactPhoneNumber: { method: "GET"; path: "/api/contacts/{contactPhoneNumber}"; status: 200 };
+  getApiContactsContactPhoneNumberPicture: { method: "GET"; path: "/api/contacts/{contactPhoneNumber}/picture"; status: 200 };
+  getApiDispatches: { method: "GET"; path: "/api/dispatches"; status: 200 };
+  getApiFetchUsernameContactIdentifier: { method: "GET"; path: "/api/fetch-username/{contact_identifier}"; status: 200 };
   getApiGroups: { method: "GET"; path: "/api/groups"; status: 200 };
+  getApiGroupsGroupJidInviteLink: { method: "GET"; path: "/api/groups/{groupJid}/invite-link"; status: 200 };
   getApiGroupsGroupJidMetadata: { method: "GET"; path: "/api/groups/{groupJid}/metadata"; status: 200 };
   getApiGroupsGroupJidParticipants: { method: "GET"; path: "/api/groups/{groupJid}/participants"; status: 200 };
+  getApiGroupsGroupJidPicture: { method: "GET"; path: "/api/groups/{groupJid}/picture"; status: 200 };
+  getApiGroupsInviteInviteCode: { method: "GET"; path: "/api/groups/invite/{inviteCode}"; status: 200 };
   getApiLidFromPnPn: { method: "GET"; path: "/api/lid-from-pn/{pn}"; status: 200 };
   getApiMessagesMsgIdInfo: { method: "GET"; path: "/api/messages/{msgId}/info"; status: 200 };
   getApiOnWhatsappContactIdentifier: { method: "GET"; path: "/api/on-whatsapp/{contact_identifier}"; status: 200 };
   getApiPnFromLidLid: { method: "GET"; path: "/api/pn-from-lid/{lid}"; status: 200 };
+  getApiSandboxThread: { method: "GET"; path: "/api/sandbox/thread"; status: 200 };
   getApiStatus: { method: "GET"; path: "/api/status"; status: 200 };
+  getApiTokens: { method: "GET"; path: "/api/tokens"; status: 200 };
   getApiUser: { method: "GET"; path: "/api/user"; status: 200 };
   getApiWhatsappSessions: { method: "GET"; path: "/api/whatsapp-sessions"; status: 200 };
   getApiWhatsappSessionsWhatsappSession: { method: "GET"; path: "/api/whatsapp-sessions/{whatsappSession}"; status: 200 };
   getApiWhatsappSessionsWhatsappSessionMessageLogs: { method: "GET"; path: "/api/whatsapp-sessions/{whatsappSession}/message-logs"; status: 200 };
   getApiWhatsappSessionsWhatsappSessionQrcode: { method: "GET"; path: "/api/whatsapp-sessions/{whatsappSession}/qrcode"; status: 200 };
+  getApiWhatsappSessionsWhatsappSessionSessionLogs: { method: "GET"; path: "/api/whatsapp-sessions/{whatsappSession}/session-logs"; status: 200 };
+  postApiContactsContactPhoneNumberBlock: { method: "POST"; path: "/api/contacts/{contactPhoneNumber}/block"; status: 200 };
+  postApiContactsContactPhoneNumberUnblock: { method: "POST"; path: "/api/contacts/{contactPhoneNumber}/unblock"; status: 200 };
   postApiDecryptMedia: { method: "POST"; path: "/api/decrypt-media"; status: 200 };
   postApiGroups: { method: "POST"; path: "/api/groups"; status: 201 };
+  postApiGroupsGroupIdLeave: { method: "POST"; path: "/api/groups/{groupId}/leave"; status: 200 };
   postApiGroupsGroupJidParticipantsAdd: { method: "POST"; path: "/api/groups/{groupJid}/participants/add"; status: 200 };
   postApiGroupsGroupJidParticipantsRemove: { method: "POST"; path: "/api/groups/{groupJid}/participants/remove"; status: 200 };
+  postApiGroupsInviteAccept: { method: "POST"; path: "/api/groups/invite/accept"; status: 200 };
+  postApiMessagesAudioSticker: { method: "POST"; path: "/api/messages/audio-sticker"; status: 200 };
+  postApiMessagesMessageResend: { method: "POST"; path: "/api/messages/{message}/resend"; status: 200 };
   postApiMessagesReact: { method: "POST"; path: "/api/messages/react"; status: 200 };
   postApiMessagesRead: { method: "POST"; path: "/api/messages/read"; status: 200 };
   postApiSandboxInbound: { method: "POST"; path: "/api/sandbox/inbound"; status: 200 };
   postApiSandboxScan: { method: "POST"; path: "/api/sandbox/scan"; status: 200 };
   postApiSandboxSessions: { method: "POST"; path: "/api/sandbox/sessions"; status: 201 };
   postApiSendMessage: { method: "POST"; path: "/api/send-message"; status: 200 };
+  postApiSendPresenceUpdate: { method: "POST"; path: "/api/send-presence-update"; status: 200 };
+  postApiTokens: { method: "POST"; path: "/api/tokens"; status: 201 };
   postApiUpload: { method: "POST"; path: "/api/upload"; status: 200 };
   postApiWhatsappSessions: { method: "POST"; path: "/api/whatsapp-sessions"; status: 201 };
   postApiWhatsappSessionsWhatsappSessionConnect: { method: "POST"; path: "/api/whatsapp-sessions/{whatsappSession}/connect"; status: 200 };
   postApiWhatsappSessionsWhatsappSessionDisconnect: { method: "POST"; path: "/api/whatsapp-sessions/{whatsappSession}/disconnect"; status: 200 };
   postApiWhatsappSessionsWhatsappSessionRegenerateKey: { method: "POST"; path: "/api/whatsapp-sessions/{whatsappSession}/regenerate-key"; status: 200 };
   postApiWhatsappSessionsWhatsappSessionRestart: { method: "POST"; path: "/api/whatsapp-sessions/{whatsappSession}/restart"; status: 200 };
+  putApiContacts: { method: "PUT"; path: "/api/contacts"; status: 200 };
+  putApiGroupsGroupIdParticipantsUpdate: { method: "PUT"; path: "/api/groups/{groupId}/participants/update"; status: 200 };
+  putApiGroupsGroupJidSettings: { method: "PUT"; path: "/api/groups/{groupJid}/settings"; status: 200 };
+  putApiMessagesMsgId: { method: "PUT"; path: "/api/messages/{msgId}"; status: 200 };
   putApiWhatsappSessionsWhatsappSession: { method: "PUT"; path: "/api/whatsapp-sessions/{whatsappSession}"; status: 200 };
 };

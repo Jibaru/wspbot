@@ -1,7 +1,7 @@
 import "server-only";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ffmpeg, inScratch } from "./ffmpeg";
+import { ffmpeg, FfmpegError, inScratch } from "./ffmpeg";
 
 /**
  * Encoding audio the way WhatsApp voice notes are actually encoded.
@@ -46,4 +46,68 @@ export const toVoiceNote = async (source: Buffer): Promise<Buffer> =>
     ]);
 
     return readFile(output);
+  });
+
+/**
+ * The sound a sticker carries — WhatsApp's "audio sticker", in beta since November 2026.
+ *
+ * On the wire it is an ordinary sticker with a second, separately encrypted audio blob beside
+ * it, and that blob is the same thing a voice note is: Opus in Ogg. What differs is everything
+ * around it, and each difference below is somebody else's debugging session:
+ *
+ *   the mimetype   on the message has to name the codec — `audio/ogg; codecs=opus` — or the
+ *                  sticker arrives and stays silent, with no error anywhere. wapi writes that
+ *                  itself when it builds the message; the upload is plain `audio/ogg`, the
+ *                  same as a voice note, because that is only where the bytes wait.
+ *   -map 0:a:0   takes the first audio stream and nothing else. An mp3 with cover art becomes
+ *                  an Ogg with a Theora stream in it under ffmpeg's defaults, and that did not
+ *                  play. `-vn` alone is not the same instruction.
+ *   audio, 64k     a sticker's sound is an effect or a clip of a video as often as speech, and
+ *                  the voip tuning that suits a voice note smears those.
+ *
+ * The limits are observations, not a specification: one tester saw the sound stop playing
+ * somewhere between 952KB and 983KB, and the app's own editor stops at ten seconds. Ten seconds
+ * at 64k is about 100KB, so the duration is the limit that ever binds; the byte ceiling is
+ * checked anyway because a sticker that arrives mute is indistinguishable from a broken one.
+ */
+export const STICKER_SOUND_MIMETYPE = "audio/ogg";
+export const STICKER_SOUND_FILENAME = "sticker.ogg";
+export const STICKER_SOUND_MAX_SECONDS = 10;
+export const STICKER_SOUND_MAX_BYTES = 900 * 1024;
+
+const STICKER_SOUND_BITRATE = "64k";
+
+/**
+ * `seconds` exists for a sticker made from a video: the picture is cut to six seconds, and a
+ * sound that runs on for four more is describing something nobody is shown.
+ */
+export const toStickerSound = async (
+  source: Buffer,
+  seconds: number = STICKER_SOUND_MAX_SECONDS,
+): Promise<Buffer> =>
+  inScratch(async (dir) => {
+    const input = join(dir, "input");
+    const output = join(dir, STICKER_SOUND_FILENAME);
+    await writeFile(input, source);
+
+    await ffmpeg([
+      "-y", "-hide_banner", "-loglevel", "error",
+      "-i", input,
+      // Fails, rather than writing an empty file, when the source has no sound at all.
+      "-map", "0:a:0",
+      "-t", String(Math.min(seconds, STICKER_SOUND_MAX_SECONDS)),
+      "-c:a", "libopus",
+      "-b:a", STICKER_SOUND_BITRATE,
+      "-ar", "48000",
+      "-ac", "1",
+      "-application", "audio",
+      "-f", "ogg",
+      output,
+    ]);
+
+    const bytes = await readFile(output);
+    if (bytes.length > STICKER_SOUND_MAX_BYTES) {
+      throw new FfmpegError("the sound is too large for a sticker to carry");
+    }
+    return bytes;
   });

@@ -13,7 +13,7 @@ import { openai } from "@ai-sdk/openai";
 import { z } from "zod";
 import { config } from "./config";
 import { query } from "./db";
-import { wapi, type MessageKey } from "./wapi";
+import { wapi, WapiError, type MessageKey } from "./wapi";
 import * as memory from "./memory";
 import { about } from "./about";
 import * as usage from "./usage";
@@ -33,7 +33,13 @@ import * as supporters from "./supporters";
 import * as roadmap from "./roadmap";
 import * as leaderboard from "./leaderboard";
 import { render as renderHtml, capture } from "./render-html";
-import { toVoiceNote, VOICE_NOTE_MIMETYPE, VOICE_NOTE_FILENAME } from "./audio";
+import {
+  toVoiceNote,
+  toStickerSound,
+  VOICE_NOTE_MIMETYPE,
+  VOICE_NOTE_FILENAME,
+  STICKER_SOUND_MAX_SECONDS,
+} from "./audio";
 import { fetchDecrypted } from "./inbound-media";
 import { fetchMedia } from "./fetch-media";
 import { toWhatsAppVideo } from "./video";
@@ -162,7 +168,9 @@ const systemPrompt = async (turn: Turn, on: Set<string>): Promise<string> => {
     ghRepos,
   ] = await Promise.all([
       has("memory") ? memory.list(turn.chat).then(memory.render) : Promise.resolve(""),
-      has("stickers_send") ? stickers.list().then(stickers.render) : Promise.resolve(""),
+      has("stickers_send")
+        ? stickers.list().then((all) => stickers.render(all, has("stickers_sound")))
+        : Promise.resolve(""),
       notionOn ? notion.connectionFor(turn.chat) : Promise.resolve(null),
       has("tasks") ? tasks.open(turn.chat) : Promise.resolve([]),
       has("tasks") ? tasks.recentlyDone(turn.chat) : Promise.resolve([]),
@@ -295,6 +303,11 @@ const systemPrompt = async (turn: Turn, on: Set<string>): Promise<string> => {
     ...(has("reactions")
       ? [
           "- `react` puts an emoji on a message rather than sending one. See the section on reacting below.",
+        ]
+      : []),
+    ...(has("stickers_sound")
+      ? [
+          `- Stickers can play a sound when tapped — a new thing in WhatsApp, still rolling out, so not every phone plays it yet. Every tool that makes a sticker takes the same three ways of giving it one: \`say\` (words you write, spoken aloud), \`sound_url\` (a direct link to an audio or video file), and \`reply_audio\` (the voice note or audio in the message they are replying to). Use one when they ask for a sticker with sound, with audio, that says or plays something. The sound is short — ${STICKER_SOUND_MAX_SECONDS} seconds at most, and it loops — so \`say\` is a phrase, not a paragraph. A sticker made from a video keeps the video's own sound unless told otherwise. \`sound_sticker\` puts a sound on a sticker already in the library, as a new sticker beside the silent one.${has("stickers_send") ? " The ones marked \"plays a sound\" in the library are sent with it, automatically." : ""} A tool result saying it went out with its sound means it was sent that way, not that anybody heard it — never claim they did, and if someone says theirs is silent, the likeliest reason is that their WhatsApp does not have the feature yet.`,
         ]
       : []),
     ...(has("stickers_name")
@@ -462,6 +475,12 @@ const systemPrompt = async (turn: Turn, on: Set<string>): Promise<string> => {
           "",
         ]
       : []),
+    ...(has("stickers_sound") && quoted?.audio
+      ? [
+          "The message they are replying to is a voice note or an audio file. You cannot hear it, but it can be the sound of a sticker: pass `reply_audio: true` to whichever sticker tool fits.",
+          "",
+        ]
+      : []),
     about(on),
     "",
     // Time and offset, not just the date: scheduling needs both, and a bare date invites a guess.
@@ -518,7 +537,148 @@ const httpUrl = z
  * `sent` collects what reached the chat, so the caller knows not to follow an attachment with
  * a redundant "here you go".
  */
-const toolsFor = (turn: Turn, sent: string[]) => ({
+/**
+ * How a sticker tool is told what the sticker should sound like — the same three fields on
+ * every tool that makes one, so "with sound" is a property of making a sticker rather than a
+ * separate path that only some of them have.
+ */
+const soundFields = {
+  say: z
+    .string()
+    .max(200)
+    .optional()
+    .describe(
+      "Words to speak as the sticker's sound, in the language they should be heard in. A short phrase: the sound is cut at ten seconds.",
+    ),
+  sound_url: httpUrl
+    .optional()
+    .describe(
+      "Direct link to an audio or video file whose audio becomes the sticker's sound. The file itself, not a page showing it.",
+    ),
+  reply_audio: z
+    .boolean()
+    .optional()
+    .describe("Use the voice note or audio file in the message being replied to as the sound."),
+};
+
+/**
+ * Those fields when the switch is on, and nothing when it is off.
+ *
+ * The cast is the point. With the feature off the schema must not carry them at all — a
+ * parameter described as "the sticker's sound" is the tool promising one, and a switch has to
+ * move what the model is told as well as what it can do. The type still says they exist so
+ * `execute` can read them; at runtime they are simply never there.
+ */
+const soundFieldsFor = (on: Set<string>): typeof soundFields =>
+  on.has("stickers_sound") ? soundFields : ({} as typeof soundFields);
+
+/** Only where the source can have a sound of its own to drop: an attachment or a link. */
+const muteField = {
+  mute: z
+    .boolean()
+    .optional()
+    .describe("Drop the source video's own sound. Only when they asked for a silent sticker."),
+};
+
+const muteFieldFor = (on: Set<string>): typeof muteField =>
+  on.has("stickers_sound") ? muteField : ({} as typeof muteField);
+
+/** What to do when nobody named a sound: keep the source's own, unless muted or switched off. */
+const ownSound = (on: Set<string>, mute: boolean | undefined): "own" | undefined =>
+  on.has("stickers_sound") && !mute ? "own" : undefined;
+
+type SoundInput = { say?: string; sound_url?: string; reply_audio?: boolean };
+
+/**
+ * Turn what a tool was asked for into a sound, already encoded for a sticker.
+ *
+ * Throws when a sound was asked for by name and could not be produced: a sticker that was
+ * meant to say something and arrives silent is a wrong answer, and the tool reports the reason
+ * instead of sending it. `undefined` means nobody asked.
+ */
+const requestedSound = async (
+  turn: Turn,
+  on: Set<string>,
+  { say, sound_url, reply_audio }: SoundInput,
+): Promise<Buffer | undefined> => {
+  if (!on.has("stickers_sound")) return undefined;
+
+  if (say?.trim()) {
+    const speech = await generateSpeech({
+      model: openai.speech(SPEECH_MODEL),
+      text: say,
+      voice: "alloy",
+      outputFormat: SPEECH_FORMAT,
+    });
+    await usage.record({
+      kind: "speech",
+      model: SPEECH_MODEL,
+      chat: turn.chat,
+      characters: say.length,
+    });
+    return toStickerSound(Buffer.from(speech.audio.uint8Array));
+  }
+
+  if (sound_url) {
+    // Model-supplied, so it goes through the same guard as every other link.
+    const { bytes } = await fetchMedia(sound_url);
+    return toStickerSound(bytes).catch(() => {
+      throw new Error("that link has no audio in it");
+    });
+  }
+
+  if (reply_audio) {
+    const node = turn.quoted?.audio;
+    if (!node) throw new Error("the message being replied to is not a voice note or an audio file");
+    return toStickerSound(await fetchDecrypted(node));
+  }
+
+  return undefined;
+};
+
+/**
+ * Put a sticker in the chat, with its sound when it has one and the feature is on.
+ *
+ * Returns what to add to the tool result, because the three outcomes read very differently to
+ * the person who asked and the model has no other way to tell them apart:
+ *
+ *   ""                       an ordinary sticker, nothing to say
+ *   " with its sound"        left by the audio route. That is all a 200 means — WhatsApp
+ *                            reports no error for a sound it will not play, so this is never
+ *                            phrased as "it plays".
+ *   " without its sound…"    the audio route is not there. A gateway that predates it answers
+ *                            404, and the picture is still worth sending.
+ *
+ * Only a 404 falls back. Any other failure is thrown, and the 503 is the reason: wapi answers
+ * it both for "could not fetch your URL" and for its own 25-second deadline running out across
+ * two downloads and two uploads, and in the second case the message may well have left.
+ * Sending the plain sticker after one is how a single request becomes two stickers.
+ */
+const deliverSticker = async (
+  chat: string,
+  url: string,
+  sticker: stickers.Sticker,
+  on: Set<string>,
+): Promise<string> => {
+  // Read by hand: the switch owns no tool, so nothing withdraws this path for it.
+  if (!sticker.hasSound || !on.has("stickers_sound")) {
+    await wapi.send({ to: chat, stickerUrl: url });
+    return "";
+  }
+
+  const audioUrl = await stickers.liveSoundUrl(sticker);
+  try {
+    await wapi.sendAudioSticker({ to: chat, stickerUrl: url, audioUrl });
+    return " with its sound";
+  } catch (err) {
+    if (!(err instanceof WapiError) || err.status !== 404) throw err;
+    console.warn("[stickers] this wapi has no audio-sticker route; sending it silent");
+    await wapi.send({ to: chat, stickerUrl: url });
+    return " without its sound, which this deployment cannot send yet";
+  }
+};
+
+const toolsFor = (turn: Turn, sent: string[], on: Set<string>) => ({
   // Provider-executed: OpenAI runs the search itself, so there is nothing to implement here.
   web_search: openai.tools.webSearch({ searchContextSize: "medium" }),
 
@@ -708,13 +868,41 @@ const toolsFor = (turn: Turn, sent: string[]) => ({
         // Repairs the row if the upload URL died with an old session — i.e. a changed number.
         const url = await stickers.liveUrl(sticker);
         stickers.ensureStored(sticker);
-        await wapi.send({ to: turn.chat, stickerUrl: url });
+        const how = await deliverSticker(turn.chat, url, sticker, on);
         sent.push(`sticker (${sticker.label})`);
-        return `Sent the "${sticker.label}" sticker.`;
+        return `Sent the "${sticker.label}" sticker${how}.`;
       } catch (err) {
         const why = err instanceof Error ? err.message : String(err);
         console.error("[send_sticker] failed", why);
         return `Could not send it: ${why}`;
+      }
+    },
+  }),
+
+  sound_sticker: tool({
+    description:
+      "Put a sound on a sticker that is already in the library, send it, and keep it as a new sticker beside the silent one. Use it when someone wants an existing sticker to say or play something. Give exactly one of `say`, `sound_url` or `reply_audio`.",
+    inputSchema: z.object({
+      id: z.string().describe("The sticker id from the library list, e.g. s7."),
+      label: z
+        .string()
+        .optional()
+        .describe("A two-to-four word name, only if the person asked for a specific one."),
+      ...soundFields,
+    }),
+    execute: async ({ id, label, ...sound }) => {
+      try {
+        const audio = await requestedSound(turn, on, sound);
+        if (!audio) return "Say what it should sound like: `say`, `sound_url` or `reply_audio`.";
+        const made = await stickers.withSound(turn.chat, turn.senderName, id, audio, label);
+        if (!made) return `There is no sticker ${id}. Pick one from the list.`;
+        const how = await deliverSticker(turn.chat, made.url, made, on);
+        sent.push(`sticker (${made.label})`);
+        return `Sent "${made.label}"${how}, saved as ${made.id}.`;
+      } catch (err) {
+        const why = err instanceof Error ? err.message : String(err);
+        console.error("[sound_sticker] failed", why);
+        return `Could not put a sound on it: ${why}`;
       }
     },
   }),
@@ -733,18 +921,20 @@ const toolsFor = (turn: Turn, sent: string[]) => ({
         .string()
         .optional()
         .describe("A two-to-four word name for it, if the person asked for a specific one."),
+      ...soundFieldsFor(on),
     }),
-    execute: async ({ prompt, label }) => {
+    execute: async ({ prompt, label, ...sound }) => {
       try {
         const made = await stickers.createFromPrompt(
           turn.chat,
           turn.senderName,
           prompt,
           label,
+          await requestedSound(turn, on, sound),
         );
-        await wapi.send({ to: turn.chat, stickerUrl: made.url });
+        const how = await deliverSticker(turn.chat, made.url, made, on);
         sent.push(`sticker (${made.label})`);
-        return `Drew and sent "${made.label}", saved as ${made.id}.`;
+        return `Drew and sent "${made.label}"${how}, saved as ${made.id}.`;
       } catch (err) {
         const why = err instanceof Error ? err.message : String(err);
         console.error("[draw_sticker] failed", why);
@@ -1847,7 +2037,7 @@ const toolsFor = (turn: Turn, sent: string[]) => ({
     ? {
         make_sticker: tool({
           description:
-            "Turn the image, GIF or video into a WhatsApp sticker, send it, and add it to the shared library. Works on whatever is attached to this message, or on the message being replied to. Animated sources stay animated.",
+            `Turn the image, GIF or video into a WhatsApp sticker, send it, and add it to the shared library. Works on whatever is attached to this message, or on the message being replied to. Animated sources stay animated.${on.has("stickers_sound") ? " A video's own sound is kept unless `mute` is set or another sound is given." : ""}`,
           inputSchema: z.object({
             label: z
               .string()
@@ -1855,18 +2045,21 @@ const toolsFor = (turn: Turn, sent: string[]) => ({
               .describe(
                 "A two-to-four word name, only if the person asked for a specific one. Leave empty and it will be named automatically.",
               ),
+            ...soundFieldsFor(on),
+            ...muteFieldFor(on),
           }),
-          execute: async ({ label }) => {
+          execute: async ({ label, mute, ...sound }) => {
             try {
               const made = await stickers.createFrom(
                 turn.chat,
                 turn.senderName,
                 stickerSource(turn)!,
                 label,
+                (await requestedSound(turn, on, sound)) ?? ownSound(on, mute),
               );
-              await wapi.send({ to: turn.chat, stickerUrl: made.url });
+              const how = await deliverSticker(turn.chat, made.url, made, on);
               sent.push(`sticker (${made.label})`);
-              return `Made and sent "${made.label}", saved as ${made.id}.`;
+              return `Made and sent "${made.label}"${how}, saved as ${made.id}.`;
             } catch (err) {
               const why = err instanceof Error ? err.message : String(err);
               console.error("[make_sticker] failed", why);
@@ -1888,13 +2081,21 @@ const toolsFor = (turn: Turn, sent: string[]) => ({
         .string()
         .optional()
         .describe("A two-to-four word name, only if the person asked for a specific one."),
+      ...soundFieldsFor(on),
+      ...muteFieldFor(on),
     }),
-    execute: async ({ url, label }) => {
+    execute: async ({ url, label, mute, ...sound }) => {
       try {
-        const made = await stickers.createFromUrl(turn.chat, turn.senderName, url, label);
-        await wapi.send({ to: turn.chat, stickerUrl: made.url });
+        const made = await stickers.createFromUrl(
+          turn.chat,
+          turn.senderName,
+          url,
+          label,
+          (await requestedSound(turn, on, sound)) ?? ownSound(on, mute),
+        );
+        const how = await deliverSticker(turn.chat, made.url, made, on);
         sent.push(`sticker (${made.label})`);
-        return `Made and sent "${made.label}", saved as ${made.id}.`;
+        return `Made and sent "${made.label}"${how}, saved as ${made.id}.`;
       } catch (err) {
         const why = err instanceof Error ? err.message : String(err);
         console.error("[sticker_from_url] failed", why);
@@ -1966,12 +2167,15 @@ const buildUserContent = async (
   // With "follows what you point at" off, a reply is just its own words.
   if (!turn.quoted || !on.has("quoted")) return said;
 
-  const { text, media } = turn.quoted;
+  const { text, media, audio } = turn.quoted;
   const parts: Array<TextPart | FilePart> = [];
+  // A voice note has no words to quote; without this branch it read as replying to "".
   const describe =
     media && !text.trim()
       ? `(replying to ${media.kind === "sticker" ? "a sticker" : `${media.animated ? "an animated " : "a "}${media.kind}`})`
-      : `(replying to: "${text.trim()}")`;
+      : audio && !text.trim()
+        ? "(replying to a voice note or audio file, which you cannot hear)"
+        : `(replying to: "${text.trim()}")`;
 
   parts.push({ type: "text", text: `${describe}\n\n${said}` });
 
@@ -2019,7 +2223,7 @@ export const reply = async (turn: Turn): Promise<Reply> => {
     model: openai(config.model()),
     system: await systemPrompt(turn, on),
     messages: [...history, { role: "user", content }],
-    tools: features.withdraw(toolsFor(turn, sent), on),
+    tools: features.withdraw(toolsFor(turn, sent, on), on),
     // Without this the run stops after the first tool call and never says anything.
     stopWhen: stepCountIs(MAX_STEPS),
     providerOptions: {

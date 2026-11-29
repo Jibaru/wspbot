@@ -23,6 +23,7 @@ do. The `features` table is the only thing both halves touch.
 WhatsApp ──▶ wapi ──POST /api/wapi/webhook──▶ this app
                                                  ├─▶ OpenAI via the Vercel AI SDK (+ web search)
                                                  ├─▶ ffmpeg (stickers, voice notes, video)
+                                                 ├─▶ agentic-yt (YouTube: search, transcripts, files)
                                                  ├─▶ Postgres ◀── the dashboard writes here
                                                  └─▶ wapi, via the vendored SDK ──▶ WhatsApp
 
@@ -103,6 +104,7 @@ lib/secret-box.ts                AES-256-GCM sealing for the GitHub token (and o
 lib/notion.ts                    Notion OAuth + page operations
 lib/oauth-state.ts               signed OAuth state (no server-only, so it is testable)
 lib/sheets.ts                    Google Sheets read and write
+lib/youtube.ts                   YouTube via agentic-yt: the limits, the wording, the re-encode
 lib/session.ts                   reconnecting a dropped WhatsApp session
 instrumentation.ts               starts the session watchdog and the reminder tick at boot
 lib/db.ts                        Postgres pool + the idempotent DDL
@@ -237,6 +239,37 @@ like a simplification opportunity.
 - **`stickers_sound` off means the sound is never fetched**, not fetched and ignored — and the
   library list stops marking which stickers have one, or the bot promises a sound it then sends
   without.
+- **No yt-dlp in this image, and none is to be added.** YouTube goes through agentic-yt, which
+  extracts on its own server and hands back URLs. Doing it here would put the WhatsApp session's
+  address in front of YouTube's bot checks, and a blocked address is not a per-feature failure.
+- **`instanceof AgenticYtError` is false for an `AgenticYtError`.** The SDK ships ESM and
+  CommonJS builds and one process can hold both, each with its own class. Every branch of
+  `explain` fell through and the bot repeated the service's raw message — including the one
+  about the token. `youtube.isServiceError` goes by name and code; `youtube-check` found this by
+  making one real request with a token that cannot be valid.
+- **A YouTube video is refused by its length before the download, not after.** `refusal` is pure
+  and reads the metadata; the order in `sendFromYoutube` is length, then the person's hourly
+  allowance, then the download — so a refusal costs nobody a slot and an exhausted allowance
+  costs the shared daily quota nothing. Reordering it is invisible until the quota is gone.
+- **YouTube audio is re-encoded to Ogg/Opus even though the service offers mp3.** Same bug as
+  voice notes, same invisibility from a laptop. The bitrate comes from the length because the
+  ceiling is wapi's sixteen megabytes: an hour at 64k is nearly twice that.
+- **`toWhatsAppVideo` cuts at three minutes unless told otherwise.** That default is right for a
+  link somebody pasted and wrong for a YouTube video already accepted at ten: it would arrive
+  silently truncated. The caller that has checked the length passes `maxSeconds`.
+- **`fetchMedia` refuses audio unless asked for it.** Its default is what a sticker's picture can
+  be made from. `sound_url` shipped calling it bare, so every real mp3 was turned away as "not an
+  image or video"; it and the YouTube download now pass `AUDIBLE`. The address checks are not
+  among the things a caller can loosen, and must not become one.
+- **`youtube_sticker` has one owner and needs two switches.** A tool can belong to one feature,
+  so it is owned by `youtube` and only *defined* when `stickers_make` is on. Owned by the sticker
+  switch instead, it would survive YouTube being unconfigured.
+- **A timed transcript gives seconds, not a clock.** The markers exist to be passed back as
+  `start`, and `[83s]` cannot be converted wrongly. Too long, it is cut rather than condensed:
+  notes have no seconds in them.
+- **YouTube without a token is deleted from the switch set in `reply()`**, like GitHub in a chat
+  it is off in. "Not configured" must look exactly like "off" — no tools, no prompt section, no
+  claim in `about` — or the bot offers YouTube and then fails when taken up on it.
 - **The SDK's send union forbids a caption on a document; the API allows one.**
   `PostApiSendMessageBody` has `text` and `documentUrl` as independent optional fields, so
   `lib/wapi.ts` widens the type deliberately. Narrowing to match the SDK would drop the caption
@@ -597,6 +630,9 @@ npm run chime-check     # chime-in restraint: the cadence, the daily cap, quiet 
                         # midnight, and that claiming twice cannot double-fire
 npm run leaderboard-check # the gap to the next place, ties included, checked against the
                         # arithmetic the board prints for itself
+npm run youtube-check   # YouTube: the length limits, every failure as a sentence, long audio
+                        # really Ogg/Opus per ffprobe, a bad token refused by the real service,
+                        # and with AGENTIC_YT_TOKEN one short video fetched both ways
 npm run summary-check   # one real digest end to end: does it keep the decision, the deadline,
                         # the links, and the right picture? (costs money, needs DATABASE_URL)
 npm run transfer-check  # moves real rows between two throwaway groups, including every refusal
@@ -632,6 +668,9 @@ triggers a build immediately, so env set afterwards needs a second redeploy to t
 vps compose env 2ut0ntUFzz-aGHOyjQb8r --set "$ENVSTR" --json   # env first
 git push                                                       # then code
 ```
+
+`AGENTIC_YT_TOKEN` is the YouTube feature's only requirement. It is checked for its `ayt_pat_`
+prefix, and a value of the wrong shape counts as absent — loudly, once, in the log.
 
 **A new environment variable needs adding in two places**: the Dokploy compose env *and* the
 `environment:` block in `docker-compose.yml`. Setting only the first leaves the container never

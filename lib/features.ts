@@ -27,7 +27,7 @@ export type Feature = {
   /** Tool names withdrawn when this is off. Some features are prompt- or handler-only. */
   tools: string[];
   /** Also needs deployment configuration; the dashboard says so rather than lying about it. */
-  needs?: "notion" | "sheets" | "leaderboard";
+  needs?: "notion" | "sheets" | "leaderboard" | "youtube";
 };
 
 /**
@@ -259,6 +259,22 @@ export const FEATURES: Feature[] = [
       "Give it a link and it opens the page in a real browser and sends back a screenshot — the top of it, or the whole thing. It never opens an address inside the private network, and it carries none of the bot's own logins.",
     claim: "screenshot a web page you link",
     tools: ["screenshot_page"],
+  },
+  {
+    key: "youtube",
+    title: "Works with YouTube",
+    detail:
+      "Searches YouTube, says what a video is about from its transcript, and sends a video or just its audio into the chat. With sticker-making on, it also cuts a few seconds out of a video and makes a sticker of them, sound included. Video up to ten minutes, audio up to an hour; anything longer is refused with the reason before it is downloaded. The work is done by agentic-yt on its own server, against a daily allowance shared by every group, so each person gets a handful of downloads an hour.",
+    claim: "search YouTube, say what a video is about, and send a video or its audio",
+    tools: [
+      "youtube_search",
+      "youtube_info",
+      "youtube_transcript",
+      "youtube_send_audio",
+      "youtube_send_video",
+      "youtube_sticker",
+    ],
+    needs: "youtube",
   },
   {
     key: "leaderboard",

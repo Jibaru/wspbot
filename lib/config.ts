@@ -43,6 +43,9 @@ const adminPasswordHash = (): string | undefined => {
   return undefined;
 };
 
+/** `config.youtube()` is read on every turn; a bad token is worth one line, not one per message. */
+let warnedYoutube = false;
+
 export const config = {
   wapiBaseUrl: () => optional("WAPI_BASE_URL") ?? "https://api.wapi.crafter.run",
 
@@ -126,6 +129,31 @@ export const config = {
        */
       cutAfter: optional("LEADERBOARD_CROP") ?? null,
     };
+  },
+
+  /**
+   * agentic-yt, the service that does the YouTube work — search, transcripts, downloads — on
+   * its own server, so this image carries no yt-dlp. Null means not set up here, and the tools
+   * are then not offered at all.
+   *
+   * The prefix is checked for the same reason the bcrypt hash is: a value that is present but
+   * mangled (quoted, truncated, somebody else's key pasted in) would otherwise look configured
+   * and fail on first use as a 401 in the middle of a chat.
+   */
+  youtube: (): { token: string; baseUrl: string | undefined } | null => {
+    const token = optional("AGENTIC_YT_TOKEN");
+    if (!token) return null;
+    if (!token.startsWith("ayt_pat_")) {
+      if (!warnedYoutube) {
+        warnedYoutube = true;
+        console.warn(
+          "[config] AGENTIC_YT_TOKEN does not look like an agentic-yt token (ayt_pat_…) — " +
+            "ignoring it, so YouTube stays switched off.",
+        );
+      }
+      return null;
+    }
+    return { token, baseUrl: optional("AGENTIC_YT_URL")?.replace(/\/$/, "") };
   },
 
   /** Any model your account can reach on the OpenAI Responses API. */

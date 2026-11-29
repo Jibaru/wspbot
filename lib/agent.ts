@@ -18,6 +18,7 @@ import * as memory from "./memory";
 import { about } from "./about";
 import * as usage from "./usage";
 import * as stickers from "./stickers";
+import { MAX_SECONDS as STICKER_SECONDS } from "./sticker-maker";
 import * as notion from "./notion";
 import * as tasks from "./tasks";
 import * as sheets from "./sheets";
@@ -32,6 +33,8 @@ import * as stickerSite from "./sticker-site";
 import * as supporters from "./supporters";
 import * as roadmap from "./roadmap";
 import * as leaderboard from "./leaderboard";
+import * as youtube from "./youtube";
+import * as rateLimit from "./rate-limit";
 import { render as renderHtml, capture } from "./render-html";
 import {
   toVoiceNote,
@@ -39,9 +42,11 @@ import {
   VOICE_NOTE_MIMETYPE,
   VOICE_NOTE_FILENAME,
   STICKER_SOUND_MAX_SECONDS,
+  AUDIO_FILE_MIMETYPE,
+  AUDIO_FILE_FILENAME,
 } from "./audio";
 import { fetchDecrypted } from "./inbound-media";
-import { fetchMedia } from "./fetch-media";
+import { fetchMedia, AUDIBLE } from "./fetch-media";
 import { toWhatsAppVideo } from "./video";
 import type { Media, Quoted } from "./mentions";
 
@@ -295,6 +300,11 @@ const systemPrompt = async (turn: Turn, on: Set<string>): Promise<string> => {
           "- `leaderboard` reads the live vote count and works out the gap to the next place. See the section on it below.",
         ]
       : []),
+    ...(has("youtube")
+      ? [
+          "- The `youtube_` tools search YouTube, read what a video says, and send a video or its audio. See the section on them below.",
+        ]
+      : []),
     ...(has("usage_report")
       ? [
           "- `check_usage` reports what you have cost so far. Use it when someone asks about tokens, usage or spending, and read the figures back plainly.",
@@ -314,10 +324,15 @@ const systemPrompt = async (turn: Turn, on: Set<string>): Promise<string> => {
       ? [
           [
             "- When someone asks for a sticker with sound of something that exists — a scene, a meme, a character, a catchphrase — find the real thing before inventing anything, in this order:",
+            ...(has("youtube")
+              ? [
+                  "  0. Look for it on YouTube first, with `youtube_search` and then `youtube_sticker` — see the YouTube section. A scene that exists as a video gives the picture and the real sound together, cut to the moment. Go to the steps below only when YouTube has nothing usable or its tools say to stop.",
+                ]
+              : []),
             "  1. Search for the moment itself as a video file: a direct .mp4 or .webm link of that scene. If you find one, `sticker_from_url` with it alone is the whole job — the picture and the sound come from the same clip and belong together.",
             "  2. Otherwise build it from two finds. A GIF, image or silent clip of the scene for the picture, and separately the sound that goes with it: the line from that scene, the meme's audio, or failing those a familiar sound that fits the joke. Soundboard sites are the place to look, since they serve the .mp3 itself. Pass the picture as `url` and the audio as `sound_url` in one `sticker_from_url` call.",
             "  3. Only if no real audio turns up, `say` the line yourself — and say that it is your voice, not the original.",
-            "  Both links must be the file itself. A YouTube, TikTok, Instagram, Tenor or Giphy page is not a file and will fail; keep searching for a direct link instead of passing one. When a link fails, try another find before falling back a step. Only the first seconds of a clip are used, so prefer a short clip that is already cut to the moment. Do not describe the plan or ask which they prefer — search, make it, and send it.",
+            "  Both links must be the file itself. A YouTube, TikTok, Instagram, Tenor or Giphy page is not a file and will fail in `sticker_from_url`; keep searching for a direct link instead of passing one. When a link fails, try another find before falling back a step. Only the first seconds of a clip are used, so prefer a short clip that is already cut to the moment. Do not describe the plan or ask which they prefer — search, make it, and send it.",
           ].join("\n"),
         ]
       : []),
@@ -384,6 +399,23 @@ const systemPrompt = async (turn: Turn, on: Set<string>): Promise<string> => {
           "- A file often has several tabs. Reading one names the others, so if the answer is not in the tab you read, read the tab that sounds right rather than concluding the data is absent. `sheet_info` lists them all.",
           `- ${config.googleServiceAccount() ? "You can write as well: `sheet_update` changes a specific range, `sheet_append` adds rows at the end. Read before writing so you target the right row, name what you are about to change, and prefer appending over overwriting when either would do." : "You can only read. If someone wants a change made, say that writing is not set up on this deployment rather than pretending to have done it."}`,
           "- Answer questions like \"what is missing?\" by looking at the rows yourself and naming them, rather than describing the sheet in general terms.",
+          "",
+        ]
+      : []),
+    ...(has("youtube")
+      ? [
+          "YouTube:",
+          "- Anything about a YouTube video goes through the `youtube_` tools — a link, an id, or a video somebody only describes. They take the link exactly as it was written. Do not web-search for a video's content, and never pass a YouTube link to `send_media`.",
+          "- `youtube_search` finds videos. Give the results as a short list — title, channel, length and the link — with each link exactly as returned, never rebuilt from memory. When somebody names a video instead of linking it, search first; if one result is plainly the one they mean, carry on with it, and otherwise show the list and let them pick.",
+          "- For \"what is this about\", \"summarise it\" or any question about what a video says, call `youtube_transcript` and answer from that. `youtube_info` is for facts about the video itself: its title, length, channel, chapters. If the transcript comes back as condensed notes, answer from them but do not present any sentence as a quotation. If there are no captions, say so — never describe a video from its title alone.",
+          `- \`youtube_send_audio\` and \`youtube_send_video\` put the file in the chat. Video up to ${youtube.clock(youtube.MAX_VIDEO_SECONDS)}, audio up to ${youtube.clock(youtube.MAX_AUDIO_SECONDS)}; a longer one is refused before anything is downloaded, and then you say why and offer what is still possible — the audio, or a summary. A first download takes around twenty seconds, so call the tool straight away instead of announcing that you are going to.`,
+          "- Each person gets a few downloads an hour and the whole bot shares one daily allowance. When a tool says not to try again, do not: say what it said and stop.",
+          ...(has("stickers_make")
+            ? [
+                `- \`youtube_sticker\` makes a sticker from ${STICKER_SECONDS} seconds of a video${has("stickers_sound") ? ", with the sound of that moment" : ""}. The whole job is: find the video (\`youtube_search\`), find the second the moment starts (\`youtube_transcript\` with \`timestamps\`, looking for the line itself), then one call with that \`start\`. Start a second or so before the line so it is not clipped. If the person gave a time, use it and skip the transcript. Do not ask which moment they mean when the request names a line or a scene — look for it.`,
+              ]
+            : []),
+          "- Apart from that sticker, these are whole videos: sending a clip of a section or a still frame is not something you can do yet.",
           "",
         ]
       : []),
@@ -632,7 +664,9 @@ const requestedSound = async (
 
   if (sound_url) {
     // Model-supplied, so it goes through the same guard as every other link.
-    const { bytes } = await fetchMedia(sound_url);
+    // An audio file announces itself as audio/*, which the default — pictures and video, the
+    // things a sticker's image can be made from — turns away.
+    const { bytes } = await fetchMedia(sound_url, { accept: AUDIBLE });
     return toStickerSound(bytes).catch(() => {
       throw new Error("that link has no audio in it");
     });
@@ -689,13 +723,104 @@ const deliverSticker = async (
   }
 };
 
+/** A link or an id, whichever the person gave. The service reduces either to the id itself. */
+const youtubeRef = z
+  .string()
+  .min(1)
+  .max(300)
+  .describe(
+    "The video: its YouTube link exactly as it was written (watch, youtu.be or shorts), or its 11-character id.",
+  );
+
+/**
+ * A YouTube failure, as a tool result.
+ *
+ * Only `explain`'s wording is logged or returned. The service's own message for a bad token
+ * names the token, and neither a log line nor a chat is somewhere that should end up.
+ */
+const youtubeFailure = (what: string, err: unknown): string => {
+  const why = youtube.explain(err);
+  console.error(`[youtube] ${what} failed:`, why);
+  return `Could not do that: ${why}`;
+};
+
+/**
+ * Fetch a video or its audio and put it in the chat.
+ *
+ * The order is the point. The length is checked from the metadata, then the person's hourly
+ * allowance is spent, and only then is a download asked for — so a refusal for length costs
+ * nobody a slot, and somebody over their allowance costs the shared daily quota nothing.
+ *
+ * The hourglass is on the message for as long as the work takes and is removed however it ends.
+ * Twenty seconds of silence after "send me this song" reads as a bot that did not hear; it is
+ * status rather than a reaction, which is why it does not consult the reactions switch.
+ */
+const sendFromYoutube = async (
+  turn: Turn,
+  sent: string[],
+  kind: "audio" | "video",
+  video: string,
+): Promise<string> => {
+  const key = turn.messageKey;
+  let waiting = false;
+  try {
+    const about = await youtube.info(video);
+    const why = youtube.refusal(kind, about);
+    if (why) return `Not sent: ${why}.`;
+
+    const allowance = await rateLimit.spend(
+      turn.userId ?? turn.chat,
+      turn.chat,
+      "youtube",
+      youtube.DOWNLOADS_PER_HOUR,
+    );
+    if (!allowance.allowed) {
+      return `Not sent: this person has used their ${youtube.DOWNLOADS_PER_HOUR} YouTube downloads for the hour. Another frees up in about ${allowance.waitMinutes} minute${allowance.waitMinutes === 1 ? "" : "s"}. Say that, and do not try again.`;
+    }
+
+    if (key) {
+      waiting = true;
+      await wapi.react(key, "⏳").catch(() => {});
+    }
+
+    if (kind === "audio") {
+      const file = await youtube.audio(about);
+      const hosted = await wapi.upload({
+        base64: file.bytes.toString("base64"),
+        mimetype: AUDIO_FILE_MIMETYPE,
+        fileName: AUDIO_FILE_FILENAME,
+      });
+      await wapi.send({ to: turn.chat, audioUrl: hosted });
+      sent.push(`audio of "${file.title}"`);
+      return `Sent the audio of "${file.title}" (${youtube.clock(file.seconds)}). An audio message shows no title, so name it in one short line.`;
+    }
+
+    const file = await youtube.videoFile(about);
+    const hosted = await wapi.upload({
+      base64: file.bytes.toString("base64"),
+      mimetype: "video/mp4",
+      fileName: "video.mp4",
+    });
+    await wapi.send({ to: turn.chat, videoUrl: hosted, text: file.title });
+    sent.push(`video "${file.title}"`);
+    return `Sent the video "${file.title}" (${youtube.clock(file.seconds)}), with its title as the caption. Nothing more needs saying.`;
+  } catch (err) {
+    return youtubeFailure(`send ${kind}`, err);
+  } finally {
+    if (key && waiting) await wapi.react(key, "").catch(() => {});
+  }
+};
+
 const toolsFor = (turn: Turn, sent: string[], on: Set<string>) => ({
   // Provider-executed: OpenAI runs the search itself, so there is nothing to implement here.
   web_search: openai.tools.webSearch({ searchContextSize: "medium" }),
 
   send_media: tool({
-    description:
-      "Send a file into this chat from a URL: an image, a video, a PDF or any other document. The link must point at the file itself, not at a page showing it — a YouTube or article page will be refused. Video is re-encoded so it plays everywhere, which takes a few seconds. Never guess a URL.",
+    description: `Send a file into this chat from a URL: an image, a video, a PDF or any other document. The link must point at the file itself, not at a page showing it — an article page will be refused. ${
+      on.has("youtube")
+        ? "A YouTube link does not belong here: `youtube_send_video` and `youtube_send_audio` take it."
+        : "So will a YouTube page."
+    } Video is re-encoded so it plays everywhere, which takes a few seconds. Never guess a URL.`,
     inputSchema: z.object({
       kind: z
         .enum(["image", "video", "document", "audio"])
@@ -2002,6 +2127,167 @@ const toolsFor = (turn: Turn, sent: string[], on: Set<string>) => ({
     execute: async () => usage.report(),
   }),
 
+  youtube_search: tool({
+    description:
+      "Search YouTube for videos. Returns title, channel, length, views and the link for each. Use it when someone asks for videos about something, or names a video without linking it.",
+    inputSchema: z.object({
+      terms: z.string().min(1).max(200).describe("What to search for, as you would type it into YouTube."),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(10)
+        .optional()
+        .describe("How many results. Defaults to 5, which is as many as a chat message reads well with."),
+    }),
+    execute: async ({ terms, limit }) => {
+      try {
+        return youtube.renderResults(await youtube.search(terms, limit ?? 5));
+      } catch (err) {
+        return youtubeFailure("search", err);
+      }
+    },
+  }),
+
+  youtube_info: tool({
+    description:
+      "Facts about one YouTube video: title, channel, length, views, when it was published, its chapters and its description. For what is *said* in the video use `youtube_transcript` instead.",
+    inputSchema: z.object({ video: youtubeRef }),
+    execute: async ({ video }) => {
+      try {
+        return youtube.renderInfo(await youtube.info(video));
+      } catch (err) {
+        return youtubeFailure("info", err);
+      }
+    },
+  }),
+
+  youtube_transcript: tool({
+    description:
+      "Read what is said in a YouTube video, from its captions. This is how to summarise a video or answer a question about its content — it works at any length and downloads nothing. A very long video comes back as condensed notes rather than the words themselves, and the result says when that is so.",
+    inputSchema: z.object({
+      video: youtubeRef,
+      lang: z
+        .string()
+        .max(12)
+        .optional()
+        .describe(
+          "A caption language code such as 'es' or 'en'. Leave it out for the video's own language; set it only when a first call said which languages exist.",
+        ),
+      timestamps: z
+        .boolean()
+        .optional()
+        .describe(
+          "True to get each line with the second it is said at, like `[83s] ...`. Only for finding where a moment is, to pass as `start` to `youtube_sticker`. Leave it out when summarising.",
+        ),
+    }),
+    execute: async ({ video, lang, timestamps }) => {
+      try {
+        const t = await youtube.transcript(video, lang, turn.chat, Boolean(timestamps));
+        return [
+          t.timed
+            ? `Transcript (${t.language}), each line marked with the second it starts at:`
+            : t.condensed
+            ? `This video is long, so what follows is condensed notes of its transcript (${t.language}), part by part — not the speaker's words. Do not quote from it.`
+            : `Transcript (${t.language}, ${t.kind === "auto" ? "automatic captions, so names and punctuation may be off" : `${t.kind} captions`}):`,
+          "",
+          t.text,
+        ].join("\n");
+      } catch (err) {
+        return youtubeFailure("transcript", err);
+      }
+    },
+  }),
+
+  youtube_send_audio: tool({
+    description: `Send the audio of a YouTube video into this chat — a song, a talk, a podcast. Up to ${youtube.clock(youtube.MAX_AUDIO_SECONDS)}; longer is refused before downloading. Takes around twenty seconds the first time a video is asked for.`,
+    inputSchema: z.object({ video: youtubeRef }),
+    execute: async ({ video }) => sendFromYoutube(turn, sent, "audio", video),
+  }),
+
+  youtube_send_video: tool({
+    description: `Send a YouTube video into this chat as a video that plays in WhatsApp. Up to ${youtube.clock(youtube.MAX_VIDEO_SECONDS)}; longer is refused before downloading, and its audio or a summary can be offered instead. Takes around twenty seconds the first time a video is asked for, more for a long one.`,
+    inputSchema: z.object({ video: youtubeRef }),
+    execute: async ({ video }) => sendFromYoutube(turn, sent, "video", video),
+  }),
+
+  /**
+   * Owned by the YouTube switch and present only when stickers can be made: it needs both, and
+   * a tool can have one owner. With sticker-making off it is not defined, so it cannot be
+   * offered; with YouTube off it is withdrawn like the rest.
+   */
+  ...(on.has("stickers_make")
+    ? {
+        youtube_sticker: tool({
+          description: `Cut ${STICKER_SECONDS} seconds out of a YouTube video and make a sticker of them, then send it.${
+            on.has("stickers_sound")
+              ? " The clip's own sound goes with it, so the sticker plays what is said in that moment."
+              : ""
+          } Use it when someone wants a sticker of a scene, a meme or a line that exists as a video. \`start\` is where the moment begins — find it with \`youtube_transcript\` and \`timestamps\`, or from a time the person gave.`,
+          inputSchema: z.object({
+            video: youtubeRef,
+            start: z
+              .number()
+              .min(0)
+              .optional()
+              .describe(
+                `The second the moment starts at — 83 for 1:23. The sticker is the ${STICKER_SECONDS} seconds from there. Defaults to the start of the video, which is right only for a clip already cut to the moment.`,
+              ),
+            label: z
+              .string()
+              .optional()
+              .describe("A two-to-four word name, only if the person asked for a specific one."),
+            ...soundFieldsFor(on),
+            ...muteFieldFor(on),
+          }),
+          execute: async ({ video, start, label, mute, ...sound }) => {
+            const key = turn.messageKey;
+            let waiting = false;
+            try {
+              const about = await youtube.info(video);
+              // Before the allowance is spent: a sound that cannot be produced fails the sticker.
+              const asked = await requestedSound(turn, on, sound);
+
+              const allowance = await rateLimit.spend(
+                turn.userId ?? turn.chat,
+                turn.chat,
+                "youtube",
+                youtube.DOWNLOADS_PER_HOUR,
+              );
+              if (!allowance.allowed) {
+                return `Not made: this person has used their ${youtube.DOWNLOADS_PER_HOUR} YouTube downloads for the hour. Another frees up in about ${allowance.waitMinutes} minute${allowance.waitMinutes === 1 ? "" : "s"}. Say that, and do not try again.`;
+              }
+              if (key) {
+                waiting = true;
+                await wapi.react(key, "⏳").catch(() => {});
+              }
+
+              const bytes = await youtube.clip(about, start ?? 0, STICKER_SECONDS);
+              const made = await stickers.createFromBytes(
+                turn.chat,
+                turn.senderName,
+                bytes,
+                "video/mp4",
+                label,
+                asked ?? ownSound(on, mute),
+              );
+              const how = await deliverSticker(turn.chat, made.url, made, on);
+              sent.push(`sticker (${made.label})`);
+              return `Made and sent "${made.label}"${how}, from ${youtube.clock(start ?? 0)} of "${about.title}", saved as ${made.id}.${
+                on.has("stickers_sound") && !mute && !made.hasSound
+                  ? " That stretch of the video had no sound in it, so the sticker is silent."
+                  : ""
+              }`;
+            } catch (err) {
+              return youtubeFailure("sticker", err);
+            } finally {
+              if (key && waiting) await wapi.react(key, "").catch(() => {});
+            }
+          },
+        }),
+      }
+    : {}),
+
   leaderboard: tool({
     description:
       "Read the live public vote count and work out where we stand: the position, the votes, and exactly how many more are needed to take the next place. Use it whenever someone asks how the voting is going, what position we are in, or how far off the next place we are \u2014 the count changes constantly, so call it again rather than reusing an earlier answer. It takes no arguments: which board and which project are fixed by this deployment.",
@@ -2225,6 +2511,12 @@ export const reply = async (turn: Turn): Promise<Reply> => {
    * which is the difference between "off" and "refuses when asked".
    */
   if (on.has("github") && !(await github.availableIn(turn.chat))) on.delete("github");
+  /*
+   * YouTube without a token is the same case one level up: not "off in this chat" but "not on
+   * this deployment". Removed here for the same reason — a bot that has no way to reach YouTube
+   * should not list it among the things it can do and then fail when asked.
+   */
+  if (on.has("youtube") && !youtube.configured()) on.delete("youtube");
 
   const content = await buildUserContent(turn, on);
   const history = await loadHistory(turn.chat);

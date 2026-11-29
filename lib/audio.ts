@@ -111,3 +111,56 @@ export const toStickerSound = async (
     }
     return bytes;
   });
+
+/**
+ * A long recording — a song, a talk, the audio of a video — as something a phone will play.
+ *
+ * The same format as a voice note and for the same reason: Opus in Ogg, mono, 48kHz is the one
+ * audio this app has ever seen play on every client, and an mp3 is the one that did not. What
+ * changes is the tuning (`audio`, since this is as likely to be music as speech) and that the
+ * bitrate is chosen from the length, because the ceiling here is bytes rather than patience:
+ * wapi takes uploads up to sixteen megabytes, and an hour at 64k is nearly twice that.
+ *
+ *   up to 20 minutes   64k   under 10MB
+ *   up to 40 minutes   48k   under 15MB
+ *   up to 60 minutes   32k   under 15MB
+ */
+export const AUDIO_FILE_MIMETYPE = "audio/ogg";
+export const AUDIO_FILE_FILENAME = "audio.ogg";
+export const AUDIO_FILE_MAX_SECONDS = 60 * 60;
+export const AUDIO_FILE_MAX_BYTES = 16 * 1024 * 1024;
+
+export const audioFileBitrate = (seconds: number): string =>
+  seconds <= 20 * 60 ? "64k" : seconds <= 40 * 60 ? "48k" : "32k";
+
+export const toAudioFile = async (source: Buffer, seconds: number): Promise<Buffer> =>
+  inScratch(async (dir) => {
+    const input = join(dir, "input");
+    const output = join(dir, AUDIO_FILE_FILENAME);
+    await writeFile(input, source);
+
+    await ffmpeg(
+      [
+        "-y", "-hide_banner", "-loglevel", "error",
+        "-i", input,
+        // The first audio stream and nothing else — see the note on cover art above.
+        "-map", "0:a:0",
+        "-t", String(AUDIO_FILE_MAX_SECONDS),
+        "-c:a", "libopus",
+        "-b:a", audioFileBitrate(seconds),
+        "-ar", "48000",
+        "-ac", "1",
+        "-application", "audio",
+        "-f", "ogg",
+        output,
+      ],
+      // An hour of audio is a real encode, not the second or two a voice note takes.
+      240_000,
+    );
+
+    const bytes = await readFile(output);
+    if (bytes.length > AUDIO_FILE_MAX_BYTES) {
+      throw new FfmpegError("that audio is too long to send as one file");
+    }
+    return bytes;
+  });

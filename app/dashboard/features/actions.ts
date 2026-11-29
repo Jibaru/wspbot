@@ -26,9 +26,14 @@ export async function toggleFeature(formData: FormData): Promise<void> {
 }
 
 /** Whether the deployment can actually back a feature that needs outside credentials. */
-export async function configured(): Promise<{ notion: boolean; sheets: boolean }> {
+export async function configured(): Promise<{
+  notion: boolean;
+  sheets: boolean;
+  youtube: boolean;
+}> {
   return {
     notion: Boolean(config.notion()),
     sheets: Boolean(config.googleServiceAccount()),
+    youtube: Boolean(config.youtube()),
   };
 }

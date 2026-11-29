@@ -157,8 +157,26 @@ export const assertPublic = async (url: URL): Promise<void> => {
   }
 };
 
-/** Only things that could plausibly become a sticker. */
+/** Only things that could plausibly become a sticker. The default, and what most callers want. */
 const ACCEPTABLE = /^(image|video)\//i;
+
+/**
+ * For a caller after a sound: an audio file, or a video whose soundtrack will be taken. Ogg is
+ * named twice because plenty of servers still announce it as `application/ogg`.
+ */
+export const AUDIBLE = /^(audio|video)\/|^application\/ogg$/i;
+
+/**
+ * What a caller may loosen, and nothing else. The address checks are not on this list on
+ * purpose: which content type is welcome and how many bytes are tolerable vary by use, whether
+ * a host is inside the network does not.
+ */
+export type FetchOptions = {
+  /** Content types let through. `application/octet-stream` always is; HTML never is. */
+  accept?: RegExp;
+  maxBytes?: number;
+  timeoutMs?: number;
+};
 
 export type RemoteMedia = { bytes: Buffer; contentType: string; url: string };
 
@@ -168,7 +186,9 @@ export type RemoteMedia = { bytes: Buffer; contentType: string; url: string };
  * `fetch`'s own redirect handling is the problem being avoided: it would happily follow a
  * public URL to a private one, and by then the request has already been made.
  */
-export const fetchMedia = async (raw: string): Promise<RemoteMedia> => {
+export const fetchMedia = async (raw: string, options: FetchOptions = {}): Promise<RemoteMedia> => {
+  const accept = options.accept ?? ACCEPTABLE;
+  const maxBytes = options.maxBytes ?? MAX_BYTES;
   let current: URL;
   try {
     current = new URL(raw);
@@ -177,7 +197,7 @@ export const fetchMedia = async (raw: string): Promise<RemoteMedia> => {
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? TIMEOUT_MS);
 
   try {
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
@@ -189,7 +209,7 @@ export const fetchMedia = async (raw: string): Promise<RemoteMedia> => {
         headers: {
           // Some CDNs serve a hotlink placeholder or 403 without these.
           "user-agent": "Mozilla/5.0 (compatible; wspbot/1.0)",
-          accept: "image/*,video/*;q=0.9,*/*;q=0.5",
+          accept: "image/*,video/*,audio/*;q=0.9,*/*;q=0.5",
         },
       });
 
@@ -208,17 +228,19 @@ export const fetchMedia = async (raw: string): Promise<RemoteMedia> => {
        * to reject. Anything that announces itself as HTML is a page, not a file — the usual
        * cause is a Tenor or Giphy *page* URL rather than the media itself.
        */
-      if (contentType && !ACCEPTABLE.test(contentType) && contentType !== "application/octet-stream") {
+      if (contentType && !accept.test(contentType) && contentType !== "application/octet-stream") {
         throw new FetchMediaError(
           contentType.includes("html")
             ? "that link is a web page, not the file itself — find the direct media URL"
-            : `that URL is ${contentType}, not an image or video`,
+            : accept === ACCEPTABLE
+              ? `that URL is ${contentType}, not an image or video`
+              : `that URL is ${contentType}, which is not the kind of file this needs`,
         );
       }
 
       // Trust the header only as an early out; the real limit is enforced while reading.
       const declared = Number(res.headers.get("content-length") ?? 0);
-      if (declared > MAX_BYTES) {
+      if (declared > maxBytes) {
         throw new FetchMediaError(`that file is ${Math.round(declared / 1024 / 1024)}MB, too big`);
       }
       if (!res.body) throw new FetchMediaError("the server sent no content");
@@ -228,7 +250,7 @@ export const fetchMedia = async (raw: string): Promise<RemoteMedia> => {
       for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
         total += chunk.length;
         // Enforced here rather than from content-length, which a server can simply lie about.
-        if (total > MAX_BYTES) {
+        if (total > maxBytes) {
           controller.abort();
           throw new FetchMediaError("that file is too big");
         }

@@ -53,5 +53,9 @@ services:
       # Where to vote, and where the board's interesting part ends. Both optional.
       LEADERBOARD_VOTE_URL: ${LEADERBOARD_VOTE_URL:-}
       LEADERBOARD_CROP: ${LEADERBOARD_CROP:-}
+      # agentic-yt: search, transcripts and downloads from YouTube, done on its server. Optional:
+      # unset, the YouTube tools are not offered. The URL only matters when self-hosting it.
+      AGENTIC_YT_TOKEN: ${AGENTIC_YT_TOKEN:-}
+      AGENTIC_YT_URL: ${AGENTIC_YT_URL:-}
     expose:
       - "3000"

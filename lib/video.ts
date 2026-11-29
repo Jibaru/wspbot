@@ -37,7 +37,18 @@ const LADDER = [
   { width: 360, crf: 34 },
 ];
 
-export const toWhatsAppVideo = async (source: Buffer): Promise<Buffer> =>
+/**
+ * `maxSeconds` is for a caller that has already decided how long is acceptable — a YouTube
+ * video is refused by its duration before anything is downloaded, so by the time it gets here a
+ * silent three-minute cut would be the wrong answer. `audioBitrate` goes with it: at ten
+ * minutes, 128k of stereo is most of the sixteen megabytes on its own.
+ */
+export type VideoOptions = { maxSeconds?: number; audioBitrate?: string };
+
+export const toWhatsAppVideo = async (
+  source: Buffer,
+  { maxSeconds = MAX_SECONDS, audioBitrate = "128k" }: VideoOptions = {},
+): Promise<Buffer> =>
   inScratch(async (dir) => {
     const input = join(dir, "input");
     const output = join(dir, "video.mp4");
@@ -48,7 +59,7 @@ export const toWhatsAppVideo = async (source: Buffer): Promise<Buffer> =>
         [
           "-y", "-hide_banner", "-loglevel", "error",
           // Before -i so a long source is trimmed on the way in rather than fully decoded.
-          "-t", String(MAX_SECONDS),
+          "-t", String(maxSeconds),
           "-i", input,
           "-c:v", "libx264",
           "-profile:v", "baseline",
@@ -59,13 +70,14 @@ export const toWhatsAppVideo = async (source: Buffer): Promise<Buffer> =>
           // -2 keeps the height even, which H.264 requires; never upscales past the source.
           "-vf", `scale='min(${width},iw)':-2`,
           "-c:a", "aac",
-          "-b:a", "128k",
+          "-b:a", audioBitrate,
           "-ar", "44100",
           "-ac", "2",
           "-movflags", "+faststart",
           output,
         ],
-        180_000,
+        // Scaled with the length asked for: three minutes was sized for three minutes.
+        Math.max(180_000, maxSeconds * 1000),
       );
 
       const encoded = await readFile(output);

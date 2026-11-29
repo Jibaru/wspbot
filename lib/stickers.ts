@@ -512,6 +512,21 @@ export const createFromUrl = async (
   sound?: SoundChoice,
 ): Promise<Sticker> => {
   const { bytes, contentType } = await fetchMedia(url);
+  return createFromBytes(chat, senderName, bytes, contentType, label, sound);
+};
+
+/**
+ * The same, for bytes that are already here — a clip cut from a YouTube video, which arrives
+ * through its own guarded download rather than as a link somebody typed.
+ */
+export const createFromBytes = async (
+  chat: string,
+  senderName: string,
+  bytes: Buffer,
+  contentType: string,
+  label?: string,
+  sound?: SoundChoice,
+): Promise<Sticker> => {
   const animated = looksAnimated(bytes, contentType);
   /**
    * A linked clip can have a soundtrack; a GIF or a picture has nothing to offer. Decided by

@@ -20,6 +20,7 @@
     "roadmap-check": "tsx --conditions=react-server --env-file=.env scripts/roadmap-check.mts",
     "leaderboard-check": "tsx --conditions=react-server --env-file-if-exists=.env scripts/leaderboard-check.mts",
     "features-check": "tsx --conditions=react-server scripts/features-check.mts",
+    "youtube-check": "tsx --conditions=react-server --env-file-if-exists=.env scripts/youtube-check.mts",
     "wapi-check": "tsx --conditions=react-server --env-file=.env scripts/wapi-check.mts",
     "vendor-wapi-sdk": "node scripts/vendor-wapi-sdk.mjs",
     "sticker-check": "tsx --conditions=react-server scripts/sticker-check.mts",
@@ -30,6 +31,7 @@
     "video-check": "tsx --conditions=react-server scripts/video-check.mts"
   },
   "dependencies": {
+    "@agentic-yt/sdk": "^0.1.0",
     "@ai-sdk/openai": "^4.0.46",
     "ai": "^7.0.77",
     "bcryptjs": "^3.0.3",

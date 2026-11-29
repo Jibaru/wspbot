@@ -117,6 +117,40 @@ export const check = async (userId: string, chat: string): Promise<Decision> => 
   };
 };
 
+/**
+ * A second, slower allowance for one particular kind of work inside a turn.
+ *
+ * The per-minute check above decides whether a turn happens at all. This is for something a
+ * turn can do that costs more than the turn itself — a YouTube download draws on a daily quota
+ * shared by every group — so one person asking politely once a minute cannot spend it alone.
+ *
+ * Recorded only when allowed, like `check`, and for the same reason. The window cannot be longer
+ * than an hour: `prune` forgets rows older than that.
+ */
+export const spend = async (
+  userId: string,
+  chat: string,
+  kind: string,
+  limit: number,
+  window = "1 hour",
+): Promise<{ allowed: true } | { allowed: false; waitMinutes: number }> => {
+  const [{ used, wait } = { used: "0", wait: 0 }] = await query<{ used: string; wait: number }>(
+    `select count(*)::text as used,
+            coalesce(greatest(1, ceil(extract(epoch from (min(at) + $3::interval - now())) / 60)), 1)::int as wait
+       from bot_calls
+      where user_id = $1 and kind = $2 and at > now() - $3::interval`,
+    [userId, kind, window],
+  );
+  if (Number(used) >= limit) return { allowed: false, waitMinutes: wait };
+
+  await query("insert into bot_calls (user_id, chat, kind) values ($1, $2, $3)", [
+    userId,
+    chat,
+    kind,
+  ]);
+  return { allowed: true };
+};
+
 /** The wording someone actually sees. Fixed text: no model call happens on a refusal. */
 export const refusalMessage = (decision: Extract<Decision, { allowed: false }>): string =>
   `You exceeded the limit of ${decision.quota} message${decision.quota === 1 ? "" : "s"} per minute. ` +

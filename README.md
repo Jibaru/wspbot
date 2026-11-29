@@ -35,10 +35,10 @@ bot   → Done.
 |  |  |
 | --- | --- |
 | **What it is** | One Next.js container: a webhook that answers WhatsApp, and a dashboard that decides what it may do |
-| **Abilities** | 27 switchable features over 51 model tools, plus 3 that are always on |
+| **Abilities** | 28 switchable features over 57 model tools, plus 3 that are always on |
 | **Storage** | Postgres, 27 tables — memory, history, stickers, schedules, supporters, roadmap, spend |
 | **Runs on** | A Dokploy VPS behind Traefik, alongside the WhatsApp gateway it talks to |
-| **Guarded by** | 20 check scripts that exercise the real thing rather than asserting about it |
+| **Guarded by** | 21 check scripts that exercise the real thing rather than asserting about it |
 
 ## Contents
 
@@ -48,7 +48,7 @@ bot   → Done.
 
 **Use it** — [The landing page](#the-landing-page) · [The dashboard](#the-dashboard) · [Signing in](#signing-in) · [When it replies](#when-it-replies)
 
-**What it can do** — [Removals](#removing-somebody-from-a-group) · [GitHub](#github) · [Chiming in](#chiming-in) · [Put things in the chat](#what-it-can-put-in-the-chat) · [Stickers](#stickers) · [Rendering HTML](#rendering-html) · [Screenshots](#a-picture-of-a-real-page) · [Memory](#memory) · [The checklist](#the-checklist) · [Reactions](#reactions) · [Scheduled reminders](#scheduled-reminders) · [Scheduled summaries](#scheduled-summaries) · [Notion](#notion) · [Google Sheets](#google-sheets) · [Knows what it is](#what-it-knows-about-itself)
+**What it can do** — [Removals](#removing-somebody-from-a-group) · [GitHub](#github) · [Chiming in](#chiming-in) · [Put things in the chat](#what-it-can-put-in-the-chat) · [Stickers](#stickers) · [Rendering HTML](#rendering-html) · [Screenshots](#a-picture-of-a-real-page) · [Memory](#memory) · [The checklist](#the-checklist) · [Reactions](#reactions) · [Scheduled reminders](#scheduled-reminders) · [Scheduled summaries](#scheduled-summaries) · [Notion](#notion) · [Google Sheets](#google-sheets) · [YouTube](#youtube) · [Knows what it is](#what-it-knows-about-itself)
 
 **Keep it honest** — [Rate limiting](#rate-limiting) · [Usage and cost](#usage-and-cost) · [Moving context between groups](#moving-context-between-groups)
 
@@ -359,6 +359,11 @@ Beyond text, the bot decides for itself when one of these fits — you just ask 
 | "put the stickers on a web page" | commits every sticker, publishes it, sends the link |
 | "show me that as a table" | lays it out in HTML, renders it, sends it as a picture |
 | "render crafterstation.com and send a photo" | opens the page in a real browser, sends a screenshot |
+| "find videos about sourdough starters" | searches YouTube: title, channel, length and link for each |
+| "what is this video about? <youtube link>" | reads its transcript and answers from what is said |
+| "send me the audio of <youtube link>" | sends the soundtrack as an audio message, up to an hour |
+| "send me that video" | sends it as a video that plays in WhatsApp, up to ten minutes |
+| "a sticker of Homer, por qué tan elegante" | finds the scene on YouTube, cuts those seconds, makes a sticker that plays the line |
 
 Notes on each:
 
@@ -813,6 +818,65 @@ data is not undoable from a chat.
 The JWT is signed with `node:crypto` rather than pulling in `googleapis` — an enormous dependency
 for one signature and three REST calls.
 
+## YouTube
+
+Paste a link, or just describe the video, and the bot can search for it, say what it is about,
+and put the video or only its audio in the chat.
+
+| Ask | What it does |
+| --- | --- |
+| "find videos about X" | `youtube_search` — title, channel, length, views and the link |
+| "what is this about?" / "summarise it" | `youtube_transcript` — answers from the captions, at any length |
+| "how long is it? who made it?" | `youtube_info` — metadata, chapters, description |
+| "send me the audio" | `youtube_send_audio` — up to **60 minutes** |
+| "send me the video" | `youtube_send_video` — up to **10 minutes** |
+| "a sticker of that scene" | `youtube_sticker` — six seconds from a chosen second, with their sound |
+
+**Nothing is extracted here.** The work is done by [agentic-yt](https://agentic-yt.crafter.run),
+a service of our own that runs the extraction on its server: this app makes HTTP calls with its
+SDK and is handed URLs of files that already exist. That is why the image carries no yt-dlp, and
+results are cached on that side, so the same video asked for twice is nearly instant.
+
+Set it up with one variable — `AGENTIC_YT_TOKEN`, from
+[its dashboard](https://agentic-yt.crafter.run/dashboard/tokens). Without it the tools are not
+offered and the bot does not mention YouTube at all, the same as with the switch off.
+
+What is decided on this side:
+
+- **Length is checked before anything is downloaded.** The service will fetch four hours;
+  WhatsApp will not carry it. A video over the limit is refused from its metadata, with the
+  reason and what is still possible — a ten-minute limit on video still leaves the audio, and a
+  transcript has no limit at all.
+- **The file that comes back is not the file that is sent.** Audio is re-encoded to Ogg/Opus
+  mono 48kHz, for the reason voice notes are — an mp3 plays on a laptop and not on a phone — at
+  a bitrate chosen from the length so an hour still fits in sixteen megabytes. Video goes through
+  the same H.264/AAC encoder as every other video, at 480p for something short and 360p beyond
+  four minutes.
+- **A long transcript is condensed, and says so.** About an hour of speech goes into the turn as
+  it is. Past that it is reduced to notes part by part on the cheap model tier, recorded under
+  its own kind on the usage page, and the bot is told not to quote from notes as if they were the
+  speaker's words.
+- **Downloads have their own allowance: six per person per hour.** The service gives a thousand
+  uncached operations a day, shared by every group. A refusal for length costs nobody a slot, and
+  somebody over their allowance costs the shared quota nothing.
+- **The message gets an hourglass while it works.** A first download takes around twenty seconds,
+  and silence for that long reads as a bot that did not hear. It is removed however the work ends.
+- **Every failure is a sentence, and three of them say "do not retry".** A model told only that
+  something failed tries again; a spent quota, a busy service and a refusal from YouTube are
+  exactly the cases where that makes it worse. A bad token is reported as "unavailable" — the
+  service's own message for it never reaches a chat or a log.
+
+**A sticker can be cut from a video.** `youtube_sticker` asks the service for six seconds
+starting at a given second — cut there, so a sticker from a three-hour film is a six-second
+download — and makes a sticker of them with the sound of that moment, when
+[stickers with sound](#stickers) are on. To find the second, `youtube_transcript` can return each
+line marked with when it is said. It needs sticker-making switched on as well as YouTube, and
+counts against the same hourly allowance as a download.
+
+Sending a clip as a video, still frames, playlists and channels are not here yet; the service
+supports them. `npm run youtube-check` covers the decisions offline, the service's refusal of a bad token
+with no credentials at all, and — with a token — one short video fetched both ways and probed.
+
 ## Scheduled summaries
 
 Point the bot at a group, give it a cron pattern and a destination, and it posts a digest of what
@@ -1204,6 +1268,8 @@ insert into memories (chat, text) values ('global', 'the office wifi password is
 | `BOT_TIMEZONE` | `UTC` | What "9am" means. Reminders and summary schedules are wrong without it. |
 | `BOT_SUMMARY_MODEL` | `gpt-5.6-sol` | Writes the scheduled digests. Worth the top tier: it runs rarely, on a long transcript, and a digest that drops the decision is worse than none. |
 | `BOT_RATE_LIMIT_PER_MINUTE` | `1` | Default allowance per person. Override individuals on `/dashboard/limits`. |
+| `AGENTIC_YT_TOKEN` | — | Access to agentic-yt, for the YouTube tools. Unset, YouTube is not offered or mentioned. |
+| `AGENTIC_YT_URL` | hosted API | Only when running your own agentic-yt. |
 | `LEADERBOARD_URL` | — | The public vote board to follow. Unset, the leaderboard is not offered at all. |
 | `LEADERBOARD_SLUG` | — | Which project on that board is ours. Needed alongside the URL; one without the other does nothing. |
 | `LEADERBOARD_VOTE_URL` | — | Where a vote is cast, for the closing line. Unset, the message does not ask. |
@@ -1233,6 +1299,8 @@ npm run github-check    # every GitHub refusal, and one real read (needs DATABAS
 npm run moderation-check # every refusal around removing somebody from a group
 npm run chime-check     # chime-in restraint: cadence, daily cap, quiet hours, double-claim
 npm run leaderboard-check # the gap arithmetic, ties included, against the board's own answer
+npm run youtube-check   # the YouTube limits and failure wording, the long-audio encoder per
+                        # ffprobe, and the real service (a short video, with AGENTIC_YT_TOKEN)
 npm run render-check    # a real Chromium render, and a real page captured: a PNG, a table that
                         # stays a table, and every private address refused
 npm run build           # typecheck and production build
@@ -1491,6 +1559,7 @@ lib/secret-box.ts                sealing the one credential that should not be l
 lib/notion.ts                    Notion OAuth and the page operations
 lib/oauth-state.ts               the signed state that binds a connection to a chat
 lib/sheets.ts                    Google Sheets, read and write
+lib/youtube.ts                   YouTube through agentic-yt: limits, wording, re-encoding
 lib/session.ts                   noticing a dropped session and reconnecting it
 lib/db.ts                        Postgres pool and the idempotent schema
 lib/config.ts                    environment, validated

@@ -105,6 +105,7 @@ lib/notion.ts                    Notion OAuth + page operations
 lib/oauth-state.ts               signed OAuth state (no server-only, so it is testable)
 lib/sheets.ts                    Google Sheets read and write
 lib/youtube.ts                   YouTube via agentic-yt: the limits, the wording, the re-encode
+lib/signals.ts                   Crafter Signals: who may ask, from where, one signal per message
 lib/session.ts                   reconnecting a dropped WhatsApp session
 instrumentation.ts               starts the session watchdog and the reminder tick at boot
 lib/db.ts                        Postgres pool + the idempotent DDL
@@ -579,6 +580,19 @@ like a simplification opportunity.
 - **The prompt forbids threatening removal**, which is a separate failure from removing wrongly
   and a more common one. A bot that says "keep going and I will remove you" has already made the
   group worse than the person it is aimed at.
+- **A signal's requester is derived, never an argument**, for the reason `remove_from_group` takes
+  no target. It comes from the message key's participant, through `signals.identify` because that
+  is often a LID, and a turn without a key (a reminder, a chime) can neither read nor file.
+- **The WhatsApp message id is the Idempotency-Key, whole.** Adding the title to it, so one message
+  could file two, would let a reworded retry notify the same person twice. That key is also the
+  only reason `lib/signals.ts` may retry a POST that got no answer.
+- **`pn-from-lid` wants the `@lid` suffix.** Bare digits answer 404, which the SDK reads as "no number
+  known", so a registered person is refused as a stranger and nothing looks broken. Even with it, wapi knows
+  only LIDs it has met: `signals.identify` falls back to `lid-from-pn`, which works for any number.
+- **The bot's Signals inbox is partial on purpose, and has to say so.** One-to-one requests between
+  other people are hidden from its token (404), so an empty list does not mean nobody owes anything.
+- **Signals drops the viewer and every `waUrl` at the schema.** The API returns phone numbers and
+  an email beside the signals, and anything returned to the model can be read out in the group.
 - **Groups only, and only when tagged.** DMs are ignored by default (`BOT_REPLY_TO_DMS`).
   Stickers are the sole exception: collected untagged, silently, never answered.
 
@@ -633,6 +647,8 @@ npm run leaderboard-check # the gap to the next place, ties included, checked ag
 npm run youtube-check   # YouTube: the length limits, every failure as a sentence, long audio
                         # really Ogg/Opus per ffprobe, a bad token refused by the real service,
                         # and with AGENTIC_YT_TOKEN one short video fetched both ways
+npm run signals-check   # Crafter Signals against a local server: every refusal, the deadline, one key
+                        # per message, and that no phone number reaches the model
 npm run summary-check   # one real digest end to end: does it keep the decision, the deadline,
                         # the links, and the right picture? (costs money, needs DATABASE_URL)
 npm run transfer-check  # moves real rows between two throwaway groups, including every refusal

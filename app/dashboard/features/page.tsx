@@ -17,6 +17,7 @@ export default async function FeaturesPage() {
     notion: Boolean(config.notion()),
     sheets: Boolean(config.googleServiceAccount()),
     youtube: Boolean(config.youtube()),
+    signals: config.signals(),
   };
 
   /** Reading needs no credentials; only writing does. So sheets is never fully unavailable. */
@@ -27,7 +28,13 @@ export default async function FeaturesPage() {
         ? "Reading works; writing needs GOOGLE_SERVICE_ACCOUNT_JSON."
         : f.needs === "youtube" && !available.youtube
           ? "Needs AGENTIC_YT_TOKEN — the tools stay hidden, and the bot does not mention YouTube, until it has one."
-          : null;
+          : f.needs === "signals" && !available.signals
+            ? "Needs CRAFTER_SIGNALS_TOKEN — until it has one the bot does not mention Signals."
+            : f.needs === "signals" && !available.signals?.chats.size
+              ? "CRAFTER_SIGNALS_CHATS names no group, so it is offered nowhere."
+              : f.needs === "signals" && !available.signals?.people.size
+                ? "CRAFTER_SIGNALS_PEOPLE lists nobody, so everyone who asks is refused."
+                : null;
 
   return (
     <>

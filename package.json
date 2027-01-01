@@ -21,6 +21,7 @@
     "leaderboard-check": "tsx --conditions=react-server --env-file-if-exists=.env scripts/leaderboard-check.mts",
     "features-check": "tsx --conditions=react-server scripts/features-check.mts",
     "youtube-check": "tsx --conditions=react-server --env-file-if-exists=.env scripts/youtube-check.mts",
+    "signals-check": "tsx --conditions=react-server scripts/signals-check.mts",
     "wapi-check": "tsx --conditions=react-server --env-file=.env scripts/wapi-check.mts",
     "vendor-wapi-sdk": "node scripts/vendor-wapi-sdk.mjs",
     "sticker-check": "tsx --conditions=react-server scripts/sticker-check.mts",

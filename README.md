@@ -35,10 +35,10 @@ bot   → Done.
 |  |  |
 | --- | --- |
 | **What it is** | One Next.js container: a webhook that answers WhatsApp, and a dashboard that decides what it may do |
-| **Abilities** | 28 switchable features over 57 model tools, plus 3 that are always on |
+| **Abilities** | 29 switchable features over 60 model tools, plus 3 that are always on |
 | **Storage** | Postgres, 27 tables — memory, history, stickers, schedules, supporters, roadmap, spend |
 | **Runs on** | A Dokploy VPS behind Traefik, alongside the WhatsApp gateway it talks to |
-| **Guarded by** | 21 check scripts that exercise the real thing rather than asserting about it |
+| **Guarded by** | 22 check scripts that exercise the real thing rather than asserting about it |
 
 ## Contents
 
@@ -48,7 +48,7 @@ bot   → Done.
 
 **Use it** — [The landing page](#the-landing-page) · [The dashboard](#the-dashboard) · [Signing in](#signing-in) · [When it replies](#when-it-replies)
 
-**What it can do** — [Removals](#removing-somebody-from-a-group) · [GitHub](#github) · [Chiming in](#chiming-in) · [Put things in the chat](#what-it-can-put-in-the-chat) · [Stickers](#stickers) · [Rendering HTML](#rendering-html) · [Screenshots](#a-picture-of-a-real-page) · [Memory](#memory) · [The checklist](#the-checklist) · [Reactions](#reactions) · [Scheduled reminders](#scheduled-reminders) · [Scheduled summaries](#scheduled-summaries) · [Notion](#notion) · [Google Sheets](#google-sheets) · [YouTube](#youtube) · [Knows what it is](#what-it-knows-about-itself)
+**What it can do** — [Removals](#removing-somebody-from-a-group) · [GitHub](#github) · [Chiming in](#chiming-in) · [Put things in the chat](#what-it-can-put-in-the-chat) · [Stickers](#stickers) · [Rendering HTML](#rendering-html) · [Screenshots](#a-picture-of-a-real-page) · [Memory](#memory) · [The checklist](#the-checklist) · [Reactions](#reactions) · [Scheduled reminders](#scheduled-reminders) · [Scheduled summaries](#scheduled-summaries) · [Notion](#notion) · [Google Sheets](#google-sheets) · [YouTube](#youtube) · [Crafter Signals](#crafter-signals) · [Knows what it is](#what-it-knows-about-itself)
 
 **Keep it honest** — [Rate limiting](#rate-limiting) · [Usage and cost](#usage-and-cost) · [Moving context between groups](#moving-context-between-groups)
 
@@ -818,6 +818,29 @@ data is not undoable from a chat.
 The JWT is signed with `node:crypto` rather than pulling in `googleapis` — an enormous dependency
 for one signature and three REST calls.
 
+## Crafter Signals
+
+[Signals](https://crafter.run/signals) is where the Core keeps what it has asked of whom and by
+when. In the group it is set up for, the bot reads it and files into it:
+
+| Say | What happens |
+| --- | --- |
+| "what do I have pending?" | `signals_list` — what is open, for whom, the deadline and the link |
+| "what is that one about?" | `signals_show` — the body and who has answered |
+| "ask Ana to review the contract by Friday 6pm" | `signals_create` — files it and hands back the link |
+
+It needs three variables, and each fails closed: `CRAFTER_SIGNALS_TOKEN` (the bot's own, never a
+person's), `CRAFTER_SIGNALS_CHATS` (no groups means nowhere) and `CRAFTER_SIGNALS_PEOPLE` (a number
+that is not listed is refused). Who is asking comes from the message itself and is written into
+the signal. One message files at most one, because its id is the idempotency key.
+
+The bot's token sees what is for the whole Core and what it filed itself. Requests made privately to
+one person stay hidden, so they are not read out in a group, and every list says so. It can file
+for the Core or one of its members, up to 20 a day; that ceiling is the API's.
+
+It does not confirm, take or close anything: an answer has to come from the person it was asked
+of. `npm run signals-check` covers every refusal and the requests themselves against a local server.
+
 ## YouTube
 
 Paste a link, or just describe the video, and the bot can search for it, say what it is about,
@@ -1270,6 +1293,10 @@ insert into memories (chat, text) values ('global', 'the office wifi password is
 | `BOT_RATE_LIMIT_PER_MINUTE` | `1` | Default allowance per person. Override individuals on `/dashboard/limits`. |
 | `AGENTIC_YT_TOKEN` | — | Access to agentic-yt, for the YouTube tools. Unset, YouTube is not offered or mentioned. |
 | `AGENTIC_YT_URL` | hosted API | Only when running your own agentic-yt. |
+| `CRAFTER_SIGNALS_TOKEN` | — | The bot's own access to Crafter Signals. Unset, Signals is not offered or mentioned. |
+| `CRAFTER_SIGNALS_CHATS` | — | Group JIDs it may be used from, comma-separated. Empty means nowhere. |
+| `CRAFTER_SIGNALS_PEOPLE` | — | `handle:phone` pairs, comma-separated. Anybody else is refused. |
+| `CRAFTER_API_URL` | `https://api.crafter.run` | Only to point at another Crafter API. |
 | `LEADERBOARD_URL` | — | The public vote board to follow. Unset, the leaderboard is not offered at all. |
 | `LEADERBOARD_SLUG` | — | Which project on that board is ours. Needed alongside the URL; one without the other does nothing. |
 | `LEADERBOARD_VOTE_URL` | — | Where a vote is cast, for the closing line. Unset, the message does not ask. |
@@ -1299,6 +1326,7 @@ npm run github-check    # every GitHub refusal, and one real read (needs DATABAS
 npm run moderation-check # every refusal around removing somebody from a group
 npm run chime-check     # chime-in restraint: cadence, daily cap, quiet hours, double-claim
 npm run leaderboard-check # the gap arithmetic, ties included, against the board's own answer
+npm run signals-check   # Crafter Signals: who and where, every refusal, and one key per message
 npm run youtube-check   # the YouTube limits and failure wording, the long-audio encoder per
                         # ffprobe, and the real service (a short video, with AGENTIC_YT_TOKEN)
 npm run render-check    # a real Chromium render, and a real page captured: a PNG, a table that

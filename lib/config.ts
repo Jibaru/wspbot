@@ -156,6 +156,37 @@ export const config = {
     return { token, baseUrl: optional("AGENTIC_YT_URL")?.replace(/\/$/, "") };
   },
 
+  /**
+   * Crafter Signals: the bot's own token, the groups it may be used from, and who is who.
+   *
+   * Null without a token. The two lists fail closed on their own: no chats means it is offered
+   * nowhere, and a number that is not listed is refused. Numbers live here rather than in the
+   * code because the repository is public.
+   */
+  signals: (): {
+    token: string;
+    baseUrl: string;
+    chats: Set<string>;
+    people: Map<string, string>;
+  } | null => {
+    const token = optional("CRAFTER_SIGNALS_TOKEN");
+    if (!token) return null;
+    const items = (name: string): string[] =>
+      (optional(name) ?? "").split(",").map((v) => v.trim()).filter(Boolean);
+    const people = new Map<string, string>();
+    for (const entry of items("CRAFTER_SIGNALS_PEOPLE")) {
+      const [handle = "", phone = ""] = entry.split(":");
+      const digits = phone.replace(/\D/g, "");
+      if (handle.trim() && digits) people.set(digits, handle.trim().toLowerCase());
+    }
+    return {
+      token,
+      baseUrl: (optional("CRAFTER_API_URL") ?? "https://api.crafter.run").replace(/\/$/, ""),
+      chats: new Set(items("CRAFTER_SIGNALS_CHATS")),
+      people,
+    };
+  },
+
   /** Any model your account can reach on the OpenAI Responses API. */
   model: () => optional("BOT_MODEL") ?? "gpt-5.6",
 

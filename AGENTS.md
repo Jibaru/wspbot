@@ -581,11 +581,14 @@ like a simplification opportunity.
   and a more common one. A bot that says "keep going and I will remove you" has already made the
   group worse than the person it is aimed at.
 - **A signal's requester is derived, never an argument**, for the reason `remove_from_group` takes
-  no target. It comes from the message key's participant, through `wapi.phoneOf` because that is
-  often a LID, and a turn without a key (a reminder, a chime) can neither read nor file.
+  no target. It comes from the message key's participant, through `signals.identify` because that
+  is often a LID, and a turn without a key (a reminder, a chime) can neither read nor file.
 - **The WhatsApp message id is the Idempotency-Key, whole.** Adding the title to it, so one message
   could file two, would let a reworded retry notify the same person twice. That key is also the
   only reason `lib/signals.ts` may retry a POST that got no answer.
+- **`pn-from-lid` wants the `@lid` suffix.** Bare digits answer 404, which the SDK reads as "no number
+  known", so a registered person is refused as a stranger and nothing looks broken. Even with it, wapi knows
+  only LIDs it has met: `signals.identify` falls back to `lid-from-pn`, which works for any number.
 - **The bot's Signals inbox is partial on purpose, and has to say so.** One-to-one requests between
   other people are hidden from its token (404), so an empty list does not mean nobody owes anything.
 - **Signals drops the viewer and every `waUrl` at the schema.** The API returns phone numbers and

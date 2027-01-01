@@ -45,6 +45,18 @@ const server = createServer((req, res) => {
       req.socket.destroy();
       return;
     }
+    // wapi, as it really behaves: the suffix is required, and only a LID it has met has a number.
+    if (req.url?.startsWith("/api/")) {
+      const path = decodeURIComponent(req.url);
+      const data = path.endsWith("/pn-from-lid/777@lid")
+        ? { pn: "15550001111:0@s.whatsapp.net" }
+        : path.endsWith("/lid-from-pn/15550004444")
+          ? { lid: "999@lid" }
+          : null;
+      res.writeHead(data ? 200 : 404, { "content-type": "application/json" });
+      res.end(JSON.stringify(data ? { success: true, data } : { success: false, error: "unknown" }));
+      return;
+    }
     res.writeHead(status, { "content-type": "application/json" });
     const answer =
       status !== 200
@@ -73,7 +85,11 @@ delete process.env.CRAFTER_SIGNALS_TOKEN;
 delete process.env.CRAFTER_SIGNALS_CHATS;
 delete process.env.CRAFTER_SIGNALS_PEOPLE;
 
+process.env.WAPI_BASE_URL = process.env.CRAFTER_API_URL;
+process.env.WAPI_API_KEY = "test-wapi";
+
 const signals = await import("../lib/signals.js");
+const { wapi } = await import("../lib/wapi.js");
 
 let failures = 0;
 const check = (label: string, pass: boolean, detail = "") => {
@@ -105,6 +121,13 @@ check("a device suffix does not matter", signals.handleFor("15550001111:7@s.what
 check("an unlisted number is nobody", signals.handleFor("15550009999") === null);
 check("an entry without a handle is nobody", signals.handleFor("15550003333") === null);
 check("an unresolved LID is nobody", signals.handleFor(null) === null);
+
+process.env.CRAFTER_SIGNALS_PEOPLE += ", beto:+15550004444";
+check("a LID reaches its handle", (await signals.identify("777:3@lid", wapi)) === "ana");
+check("so does one wapi has not met, past a number that fails", (await signals.identify("999:1@lid", wapi)) === "beto");
+check("an unregistered LID reaches nobody", (await signals.identify("888@lid", wapi)) === null);
+check("a plain number still works", (await signals.identify("15550001111:2@s.whatsapp.net", wapi)) === "ana");
+seen.length = 0;
 
 console.log("the draft");
 const now = new Date("2099-01-01T12:00:00Z");

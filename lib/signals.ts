@@ -83,6 +83,33 @@ export const handleFor = (phone: string | null): string | null => {
   return (digits && config.signals()?.people.get(digits)) || null;
 };
 
+/**
+ * The registered handle behind a sender, however WhatsApp addressed them.
+ *
+ * wapi only maps a LID back to a number it has already met, and most of a group is strangers to
+ * it. So a miss is followed by the other direction, which does work for anybody: the LID of each
+ * registered number, compared with the sender's. Those lookups also teach wapi the mapping, so a
+ * person costs this once. One number that fails to resolve must not refuse everybody else.
+ */
+export const identify = async (
+  jid: string,
+  lookup: {
+    phoneOf: (jid: string) => Promise<string | null>;
+    lidOf: (phone: string) => Promise<string | null>;
+  },
+): Promise<string | null> => {
+  const phone = await lookup.phoneOf(jid);
+  if (phone || !jid.endsWith("@lid")) return handleFor(phone);
+
+  const lid = jid.split("@")[0]?.split(":")[0];
+  const found = await Promise.all(
+    [...(config.signals()?.people ?? [])].map(async ([number, handle]) =>
+      (await lookup.lidOf(number).catch(() => null)) === lid ? handle : null,
+    ),
+  );
+  return found.find(Boolean) ?? null;
+};
+
 export const linkTo = (id: string): string =>
   `https://crafter.run/signals?signal=${encodeURIComponent(id)}`;
 

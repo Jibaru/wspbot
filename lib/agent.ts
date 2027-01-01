@@ -841,7 +841,7 @@ const withSignals = async (
   const sender = turn.messageKey?.participant;
   if (!sender) return "Signals only answers a person who tagged you, and nobody did in this turn.";
   try {
-    const handle = signals.handleFor(await wapi.phoneOf(sender));
+    const handle = await signals.identify(sender, wapi);
     if (!handle) {
       return "This person's number is not registered for Signals on this deployment, so you cannot read or file anything for them. Say that plainly; asking on somebody else's behalf does not change it.";
     }

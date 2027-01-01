@@ -224,7 +224,14 @@ export const wapi = {
   async phoneOf(jid: string): Promise<string | null> {
     const id = jid.split("@")[0]?.split(":")[0] ?? "";
     if (!jid.endsWith("@lid")) return id || null;
-    return client().contacts.lid.toPhone(id);
+    // With the suffix: bare digits answer 404, the same as a LID nobody has a number for.
+    return client().contacts.lid.toPhone(`${id}@lid`);
+  },
+
+  /** The LID behind a phone number, without its suffix. WhatsApp itself is asked, so it knows more. */
+  async lidOf(phone: string): Promise<string | null> {
+    const lid = await client().contacts.lid.fromPhone(phone);
+    return lid?.split("@")[0]?.split(":")[0] || null;
   },
 
   /** The group's owner, who is not removable whatever their admin flag says. */

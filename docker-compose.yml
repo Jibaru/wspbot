@@ -57,5 +57,11 @@ services:
       # unset, the YouTube tools are not offered. The URL only matters when self-hosting it.
       AGENTIC_YT_TOKEN: ${AGENTIC_YT_TOKEN:-}
       AGENTIC_YT_URL: ${AGENTIC_YT_URL:-}
+      # Crafter Signals: the bot's own token, the groups it may be used from, and who is who.
+      # Optional: with any of the three unset nobody can read or file anything.
+      CRAFTER_SIGNALS_TOKEN: ${CRAFTER_SIGNALS_TOKEN:-}
+      CRAFTER_SIGNALS_CHATS: ${CRAFTER_SIGNALS_CHATS:-}
+      CRAFTER_SIGNALS_PEOPLE: ${CRAFTER_SIGNALS_PEOPLE:-}
+      CRAFTER_API_URL: ${CRAFTER_API_URL:-}
     expose:
       - "3000"

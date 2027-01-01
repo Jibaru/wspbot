@@ -217,6 +217,16 @@ export const wapi = {
     }));
   },
 
+  /**
+   * The phone number behind a sender, as WhatsApp addressed them. A LID is looked up, never
+   * guessed; null means wapi has not seen which number it belongs to.
+   */
+  async phoneOf(jid: string): Promise<string | null> {
+    const id = jid.split("@")[0]?.split(":")[0] ?? "";
+    if (!jid.endsWith("@lid")) return id || null;
+    return client().contacts.lid.toPhone(id);
+  },
+
   /** The group's owner, who is not removable whatever their admin flag says. */
   async groupOwner(groupJid: string): Promise<string | null> {
     const meta = await client().groups.metadata(groupJid);

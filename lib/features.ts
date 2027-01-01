@@ -27,7 +27,7 @@ export type Feature = {
   /** Tool names withdrawn when this is off. Some features are prompt- or handler-only. */
   tools: string[];
   /** Also needs deployment configuration; the dashboard says so rather than lying about it. */
-  needs?: "notion" | "sheets" | "leaderboard" | "youtube";
+  needs?: "notion" | "sheets" | "leaderboard" | "youtube" | "signals";
 };
 
 /**
@@ -284,6 +284,15 @@ export const FEATURES: Feature[] = [
     claim: "say where we stand on the vote leaderboard, and what the next place costs",
     tools: ["leaderboard"],
     needs: "leaderboard",
+  },
+  {
+    key: "signals",
+    title: "Works with Crafter Signals",
+    detail:
+      "In the Core group, and only there, it says what is pending in Crafter Signals and turns a request into a signal when somebody asks for one. Only people whose number is registered may use it, one message makes at most one signal, and each carries the name of whoever asked. It never answers a signal on anybody's behalf.",
+    claim: "say what is pending in Crafter Signals, and file a request there",
+    tools: ["signals_list", "signals_show", "signals_create"],
+    needs: "signals",
   },
   {
     key: "roadmap",

@@ -441,6 +441,7 @@ const systemPrompt = async (turn: Turn, on: Set<string>): Promise<string> => {
       ? [
           "Crafter Signals, where the Core keeps what it has asked of whom and by when:",
           "- `signals_list` reads what is open. Call it every time somebody asks what is pending, what they owe or how a request is going; never answer from an earlier turn. Give the link of each signal you mention.",
+          "- You see only what is for the whole Core or was filed through you, never requests made privately to one person. Say so whenever you list what is pending, and link https://crafter.run/signals for the rest.",
           "- It is not the checklist. The checklist belongs to this chat; a signal notifies people on their phones. When it is unclear which one somebody means, ask.",
           "- `signals_create` files a request. Use it only when the message you are answering asks for that. If you merely notice a request that was left loose, offer to file it and wait for a yes.",
           "- Who it is for, what is asked and the deadline all come from the person. If one is missing, ask for it rather than filling it in.",
@@ -2374,7 +2375,7 @@ const toolsFor = (turn: Turn, sent: string[], on: Set<string>) => ({
     inputSchema: z.object({
       to: z
         .string()
-        .describe("Who it is for: a member's handle, or the group core, hack0 or research."),
+        .describe("Who it is for: a member's handle, or core for everybody in the Core."),
       ask: z
         .enum(signals.ASKS)
         .describe(

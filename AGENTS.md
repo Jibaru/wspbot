@@ -586,6 +586,8 @@ like a simplification opportunity.
 - **The WhatsApp message id is the Idempotency-Key, whole.** Adding the title to it, so one message
   could file two, would let a reworded retry notify the same person twice. That key is also the
   only reason `lib/signals.ts` may retry a POST that got no answer.
+- **The bot's Signals inbox is partial on purpose, and has to say so.** One-to-one requests between
+  other people are hidden from its token (404), so an empty list does not mean nobody owes anything.
 - **Signals drops the viewer and every `waUrl` at the schema.** The API returns phone numbers and
   an email beside the signals, and anything returned to the model can be read out in the group.
 - **Groups only, and only when tagged.** DMs are ignored by default (`BOT_REPLY_TO_DMS`).

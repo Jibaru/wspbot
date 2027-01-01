@@ -834,6 +834,10 @@ person's), `CRAFTER_SIGNALS_CHATS` (no groups means nowhere) and `CRAFTER_SIGNAL
 that is not listed is refused). Who is asking comes from the message itself and is written into
 the signal. One message files at most one, because its id is the idempotency key.
 
+The bot's token sees what is for the whole Core and what it filed itself. Requests made privately to
+one person stay hidden, so they are not read out in a group, and every list says so. It can file
+for the Core or one of its members, up to 20 a day; that ceiling is the API's.
+
 It does not confirm, take or close anything: an answer has to come from the person it was asked
 of. `npm run signals-check` covers every refusal and the requests themselves against a local server.
 

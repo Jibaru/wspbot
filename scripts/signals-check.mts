@@ -113,7 +113,10 @@ const payload = signals.toPayload(draft, now);
 check("a handle is a user in core", payload.toKind === "user" && payload.toTarget === "ana" && payload.scope === "core");
 check("the offset is honoured", payload.dueAt === "2099-01-02T19:00:00.000Z", String(payload.dueAt));
 check("the requester is named", payload.body.includes("@beto"));
-check("a group carries its own scope", signals.toPayload({ ...draft, to: "hack0" }, now).scope === "crew:hack0");
+check("core is the group", signals.toPayload({ ...draft, to: "core" }, now).toKind === "group");
+for (const to of ["hack0", "research"]) {
+  check(`${to} is refused here, not by a 400`, (await refusal(() => signals.toPayload({ ...draft, to }, now))).includes("only file for the Core"));
+}
 check("a name from Object.prototype is not a group", signals.toPayload({ ...draft, to: "constructor" }, now).toKind === "user");
 check("an update takes no deadline", signals.toPayload({ ...draft, ask: "update" }, now).dueAt === null);
 check("no deadline is refused", (await refusal(() => signals.toPayload({ ...draft, due: undefined }, now))).includes("deadline"));
@@ -122,11 +125,14 @@ check("a bare date is refused", (await refusal(() => signals.toPayload({ ...draf
 check("the past is refused", (await refusal(() => signals.toPayload({ ...draft, due: "2098-01-02T14:00:00Z" }, now))).includes("passed"));
 check("a sentence is not a target", (await refusal(() => signals.toPayload({ ...draft, to: "ana and beto" }, now))).includes("handle"));
 
+check("an empty list still says it is partial", signals.renderList([], "ana").includes("Never tell anybody"));
+
 console.log("over the wire");
 const all = await signals.open();
 check("repeats collapse, soonest first", all.map((s) => s.id[4]).join("") === "abc", all.map((s) => s.id).join());
 const text = signals.renderList(all, "ana") + signals.renderDetail(await signals.show("sig_aaaaaa111111"));
 check("no phone number or email reaches the model", !/1555000|wa\.me|example\.com/.test(text + JSON.stringify(all)));
+check("a full list says it is partial", text.includes("This is not everything"));
 check("deadlines are in the bot's timezone", text.includes("14:00"), text);
 check("the token is sent", seen.every((r) => r.auth === "Bearer test-token"));
 
